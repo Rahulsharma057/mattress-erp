@@ -1,8 +1,13 @@
 "use client";
 
-import { createContext, useCallback, useContext, useState } from "react";
+import {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useState,
+} from "react";
 import { Snackbar, Alert } from "@mui/material";
-
 type Severity = "success" | "error" | "info" | "warning";
 interface SnackbarContextValue {
   showMessage: (message: string, severity?: Severity) => void;
@@ -32,8 +37,15 @@ export default function SnackbarProvider({ children }: { children: React.ReactNo
     setState({ open: true, message, severity });
   }, []);
 
+ useEffect(() => {
   externalShowMessage = showMessage;
 
+  return () => {
+    if (externalShowMessage === showMessage) {
+      externalShowMessage = null;
+    }
+  };
+}, [showMessage]);
   return (
     <SnackbarContext.Provider value={{ showMessage }}>
       {children}

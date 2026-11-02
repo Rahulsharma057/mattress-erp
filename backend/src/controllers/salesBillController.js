@@ -13,6 +13,7 @@ const { getOrCreateVariant, applyVariantStockDelta } = require("../services/item
 const paginate = require("../utils/paginate");
 const { generateSalesInvoicePDF } = require("../services/pdfGenerator");
 const { resolveBillTo } = require("../utils/billToSnapshot");
+const { readIdempotencyKey, findIdempotentReplay, isIdempotencyKeyConflict } = require("../utils/idempotency");
 
 // Sales only ever SELLS a specification that already exists in stock - it never invents a new
 // one (that's Purchase/Work Order's job). If the line didn't name a variant at all (an item
@@ -45,6 +46,29 @@ const createSalesBill = asyncHandler(async (req, res) => {
   if (!items || items.length === 0) {
     res.status(400);
     throw new Error("At least one item line is required");
+  }
+
+  // Idempotency: a stable client-sent key (see utils/idempotency.js) lets a double-click or
+  // network retry safely resend the exact same "create this bill" request without posting it
+  // twice. Checked FIRST, before any stock/credit validation or bill-number consumption, so a
+  // pure replay never burns a new bill number or redoes that work. A genuinely new key with
+  // no existing match falls through and proceeds exactly as before (fully backward-compatible
+  // with every caller that never sends a key at all).
+  const idempotencyKey = readIdempotencyKey(req);
+  let idempotencyRequestHash;
+  if (idempotencyKey) {
+    let check;
+    try {
+      check = await findIdempotentReplay(SalesBill, idempotencyKey, { billType, party, items, date, paymentMode });
+    } catch (err) {
+      if (err.isIdempotencyConflict) { res.status(409); throw err; }
+      throw err;
+    }
+    if (check.existing) {
+      res.setHeader("Idempotent-Replay", "true");
+      return res.status(200).json(check.existing);
+    }
+    idempotencyRequestHash = check.requestHash;
   }
 
   // Look up the dealer FIRST - used for the correct GST split (CGST+SGST for intra-state vs
@@ -120,33 +144,57 @@ const createSalesBill = asyncHandler(async (req, res) => {
     gstin: dealer.gstin, mobile: dealer.mobile,
   };
 
-  const bill = await withTransaction(async (session) => {
-    const [created] = await SalesBill.create([{
-      billNumber, billType, date, party, salesman, items: computed, totalAmount,
-      status: "confirmed", createdBy: req.user._id,
-      paymentMode: billType === "cash_sale" ? (paymentMode || "cash") : undefined,
-      creditOverride, billingSnapshot,
-    }], { session });
-
-    // Deduct stock for each line + log stock transactions (skip for draft sale orders)
-    if (billType !== "sale_order") {
-      for (const line of computed) {
-        await applyVariantStockDelta(line.variant, line.item, -line.quantity, session);
-        await StockTransaction.create([{
-          type: "sale_out", item: line.item, variant: line.variant, quantity: line.quantity,
-          remarks: `Sold via ${billNumber}`, createdBy: req.user._id,
+  let bill;
+  try {
+    bill = await withTransaction(async (session) => {
+      let created;
+      try {
+        [created] = await SalesBill.create([{
+          billNumber, billType, date, party, salesman, items: computed, totalAmount,
+          status: "confirmed", createdBy: req.user._id,
+          paymentMode: billType === "cash_sale" ? (paymentMode || "cash") : undefined,
+          creditOverride, billingSnapshot, idempotencyKey, idempotencyRequestHash,
         }], { session });
+      } catch (err) {
+        // Lost a race to a concurrent request using the SAME idempotency key - the other
+        // request's bill is the real one. Let the transaction abort (automatic on a thrown
+        // error inside withTransaction, so this request's stock/accounting never partially
+        // applies) and resolve to the winner's bill outside, once the abort has completed.
+        if (idempotencyKey && isIdempotencyKeyConflict(err)) {
+          throw Object.assign(new Error("IDEMPOTENCY_RACE_LOST"), { isIdempotencyRace: true });
+        }
+        throw err;
       }
-      // Real double-entry: Dr Customer (or Cash/Bank for a cash sale), Cr Sales Account,
-      // Cr Output CGST/SGST/IGST - see services/accountingPostings.
-      await postSalesBillAccounting({
-        partyId: party, items: computed, totalAmount,
-        isCashSale: billType === "cash_sale", paymentMode,
-      }, { session });
-    }
 
-    return created;
-  });
+      // Deduct stock for each line + log stock transactions (skip for draft sale orders)
+      if (billType !== "sale_order") {
+        for (const line of computed) {
+          await applyVariantStockDelta(line.variant, line.item, -line.quantity, session);
+          await StockTransaction.create([{
+            type: "sale_out", item: line.item, variant: line.variant, quantity: line.quantity,
+            remarks: `Sold via ${billNumber}`, createdBy: req.user._id,
+          }], { session });
+        }
+        // Real double-entry: Dr Customer (or Cash/Bank for a cash sale), Cr Sales Account,
+        // Cr Output CGST/SGST/IGST - see services/accountingPostings.
+        await postSalesBillAccounting({
+          partyId: party, items: computed, totalAmount,
+          isCashSale: billType === "cash_sale", paymentMode,
+        }, { session });
+      }
+
+      return created;
+    });
+  } catch (err) {
+    if (err.isIdempotencyRace) {
+      const winner = await SalesBill.findOne({ idempotencyKey });
+      if (winner) {
+        res.setHeader("Idempotent-Replay", "true");
+        return res.status(200).json(winner);
+      }
+    }
+    throw err;
+  }
 
   res.status(201).json(bill);
 });

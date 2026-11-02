@@ -11,6 +11,13 @@ const stockTransactionSchema = new mongoose.Schema(
         "receive", "scrap_issue", "scrap_return", "stock_adjustment",
         "bom_consumption", "production_output",
         "sale_out", "purchase_in", "sales_return", "purchase_return",
+        // Sample/goods issued to a salesman's custody, and its resolution - see
+        // controllers/sampleMovementController.js. `sample_issue` moves stock OUT of
+        // available warehouse stock into custody; `sample_return` moves an UNUSED sample
+        // back into available stock; `sample_written_off` is a zero-stock-effect AUDIT
+        // entry only (damaged/missing/consumed samples never return to sellable stock - the
+        // quantity already left at issue time, this just records why it isn't coming back).
+        "sample_issue", "sample_return", "sample_written_off",
       ],
       required: true,
     },

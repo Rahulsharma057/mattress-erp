@@ -11,6 +11,7 @@ const withTransaction = require("../utils/withTransaction");
 const ItemVariant = require("../models/ItemVariant");
 const { getOrCreateVariant, applyVariantStockDelta } = require("../services/itemVariants");
 const paginate = require("../utils/paginate");
+const { readIdempotencyKey, findIdempotentReplay, isIdempotencyKeyConflict } = require("../utils/idempotency");
 
 // Resolves the ItemVariant for every incoming line BEFORE tax/total calculation, so `variant`
 // rides along through computeLineAmounts's `{...line, amount}` spread and ends up stored on
@@ -45,6 +46,25 @@ const createPurchaseBill = asyncHandler(async (req, res) => {
     throw new Error("At least one item line is required");
   }
 
+  // Idempotency: see the matching block + comment in salesBillController.createSalesBill and
+  // utils/idempotency.js - identical mechanism, applied here for the payable side.
+  const idempotencyKey = readIdempotencyKey(req);
+  let idempotencyRequestHash;
+  if (idempotencyKey) {
+    let check;
+    try {
+      check = await findIdempotentReplay(PurchaseBill, idempotencyKey, { billType, supplier, items, date });
+    } catch (err) {
+      if (err.isIdempotencyConflict) { res.status(409); throw err; }
+      throw err;
+    }
+    if (check.existing) {
+      res.setHeader("Idempotent-Replay", "true");
+      return res.status(200).json(check.existing);
+    }
+    idempotencyRequestHash = check.requestHash;
+  }
+
   // Needed for the correct GST split (CGST+SGST for intra-state vs IGST for inter-state -
   // see utils/gstSplit; an item's sgst/cgst/igst are alternatives for the same rate, not
   // three taxes to add together).
@@ -66,24 +86,45 @@ const createPurchaseBill = asyncHandler(async (req, res) => {
   const { computed, totalAmount } = computeLineAmounts(itemsWithVariant, resolvePartyState(supplierLedger));
   const billNumber = await generateBillNumber(PurchaseBill, "PB");
 
-  const bill = await withTransaction(async (session) => {
-    const [created] = await PurchaseBill.create([{
-      billNumber, billType, date, supplier, items: computed, totalAmount, createdBy: req.user._id,
-    }], { session });
-
-    if (billType !== "purchase_order") {
-      for (const line of computed) {
-        await applyVariantStockDelta(line.variant, line.item, line.quantity, session);
-        await StockTransaction.create([{
-          type: "purchase_in", item: line.item, variant: line.variant, quantity: line.quantity,
-          remarks: `Purchased via ${billNumber}`, createdBy: req.user._id,
+  let bill;
+  try {
+    bill = await withTransaction(async (session) => {
+      let created;
+      try {
+        [created] = await PurchaseBill.create([{
+          billNumber, billType, date, supplier, items: computed, totalAmount, createdBy: req.user._id,
+          idempotencyKey, idempotencyRequestHash,
         }], { session });
+      } catch (err) {
+        if (idempotencyKey && isIdempotencyKeyConflict(err)) {
+          throw Object.assign(new Error("IDEMPOTENCY_RACE_LOST"), { isIdempotencyRace: true });
+        }
+        throw err;
       }
-      await postPurchaseBillAccounting({ partyId: supplier, items: computed, totalAmount }, { session });
-    }
 
-    return created;
-  });
+      if (billType !== "purchase_order") {
+        for (const line of computed) {
+          await applyVariantStockDelta(line.variant, line.item, line.quantity, session);
+          await StockTransaction.create([{
+            type: "purchase_in", item: line.item, variant: line.variant, quantity: line.quantity,
+            remarks: `Purchased via ${billNumber}`, createdBy: req.user._id,
+          }], { session });
+        }
+        await postPurchaseBillAccounting({ partyId: supplier, items: computed, totalAmount }, { session });
+      }
+
+      return created;
+    });
+  } catch (err) {
+    if (err.isIdempotencyRace) {
+      const winner = await PurchaseBill.findOne({ idempotencyKey });
+      if (winner) {
+        res.setHeader("Idempotent-Replay", "true");
+        return res.status(200).json(winner);
+      }
+    }
+    throw err;
+  }
 
   res.status(201).json(bill);
 });

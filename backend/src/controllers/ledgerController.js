@@ -9,6 +9,7 @@ const generateBillNumber = require("../utils/generateBillNumber");
 const paginate = require("../utils/paginate");
 const { getOpenInvoicesForParty, getAgingForParty, getOpenBillsForSupplier, getPayableAgingForSupplier } = require("../services/outstandingCalc");
 const { partyGroupFilter } = require("../utils/partyLedgerFilter");
+const { sortAndBalance, filterByDateRange } = require("../utils/ledgerStatement");
 
 // @desc Create a new Ledger (Dealer/Supplier/Party)
 const createLedger = asyncHandler(async (req, res) => {
@@ -121,33 +122,38 @@ const getLedgerTransactions = asyncHandler(async (req, res) => {
     Voucher.find({ $or: [{ ledger: ledger._id }, { counterLedger: ledger._id }] }),
   ]);
 
-  const events = [];
+  const rawEvents = [];
   for (const b of salesBills) {
-    events.push({ type: "sales_bill", date: b.date, reference: b.billNumber, description: `Sale - ${b.items.length} item line(s)`, amount: b.totalAmount, drCr: "debit" });
+    rawEvents.push({ type: "sales_bill", date: b.date, createdAt: b.createdAt, reference: b.billNumber, description: `Sale - ${b.items.length} item line(s)`, amount: b.totalAmount, drCr: "debit" });
   }
   for (const b of purchaseBills) {
-    events.push({ type: "purchase_bill", date: b.date, reference: b.billNumber, description: `Purchase - ${b.items.length} item line(s)`, amount: b.totalAmount, drCr: "credit" });
+    rawEvents.push({ type: "purchase_bill", date: b.date, createdAt: b.createdAt, reference: b.billNumber, description: `Purchase - ${b.items.length} item line(s)`, amount: b.totalAmount, drCr: "credit" });
   }
   for (const v of vouchers) {
     const isPrimary = String(v.ledger) === String(ledger._id);
     const effectiveDrCr = isPrimary ? v.drCr : (v.drCr === "debit" ? "credit" : "debit");
-    events.push({ type: v.voucherType, date: v.date, reference: v.voucherNumber, description: v.narration || v.voucherType.replace("_", " "), amount: v.amount, drCr: effectiveDrCr });
+    rawEvents.push({ type: v.voucherType, date: v.date, createdAt: v.createdAt, reference: v.voucherNumber, description: v.narration || v.voucherType.replace("_", " "), amount: v.amount, drCr: effectiveDrCr });
   }
 
-  events.sort((a, b) => new Date(a.date) - new Date(b.date));
+  // Chronological, with a DETERMINISTIC secondary sort (createdAt, then reference) for
+  // same-date entries - previously `date` alone, which relied on whatever order the three
+  // separate, unsorted Mongo queries above happened to return for a tie (never guaranteed
+  // stable). See utils/ledgerStatement.js.
+  const { rows: allEvents } = sortAndBalance(rawEvents, ledger.openingBalance || 0);
 
-  let running = ledger.openingBalance || 0;
-  for (const e of events) {
-    running += e.drCr === "debit" ? e.amount : -e.amount;
-    e.runningBalance = running;
-  }
+  // Optional date range (?from=&to=) - the filtered view's own "opening balance" correctly
+  // reflects everything before the range, not just the ledger's original opening balance.
+  const { rows: events, openingBalanceForRange, closingBalance } = filterByDateRange(
+    allEvents, ledger.openingBalance || 0, req.query.from, req.query.to,
+  );
 
   // Summary strip for Dealer 360: Opening/Sales/Receipts/Credit Notes/Debit Notes are each
-  // summed straight off the same events list above (so it can never disagree with the
-  // statement itself), while Outstanding is read from the ledger's own posted balance and
-  // Overdue comes from the aging calc (receivable for a dealer, payable for a supplier -
-  // see outstandingCalc.getAgingForParty / getPayableAgingForSupplier).
-  const sumByType = (type) => events.filter((e) => e.type === type).reduce((t, e) => t + e.amount, 0);
+  // summed off the FULL (unfiltered) history, so the summary cards always show lifetime
+  // figures regardless of which date range the table below is currently showing - while
+  // Outstanding is read from the ledger's own posted balance and Overdue comes from the aging
+  // calc (receivable for a dealer, payable for a supplier - see outstandingCalc.
+  // getAgingForParty / getPayableAgingForSupplier).
+  const sumByType = (type) => allEvents.filter((e) => e.type === type).reduce((t, e) => t + e.amount, 0);
   const overdueAmount = ledger.entityType === "dealer"
     ? (await getAgingForParty(ledger._id)).overdueAmount
     : (await getPayableAgingForSupplier(ledger._id)).overdueAmount;
@@ -165,7 +171,10 @@ const getLedgerTransactions = asyncHandler(async (req, res) => {
       currentOutstanding: ledger.currentBalance,
       overdueAmount,
     },
-    events: events.reverse(), // most recent first
+    // Present only when ?from/?to was actually used - additive, so an existing caller that
+    // never sends them (the current Dealer 360 drawer) sees no shape change at all.
+    ...(req.query.from || req.query.to ? { range: { from: req.query.from || null, to: req.query.to || null, openingBalance: openingBalanceForRange, closingBalance } } : {}),
+    events: [...events].reverse(), // most recent first
   });
 });
 

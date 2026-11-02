@@ -41,8 +41,21 @@ const salesBillSchema = new mongoose.Schema(
       gstin: { type: String },
       mobile: { type: String },
     },
+
+    // Server-side duplicate-submission protection (double-click, network retry, concurrent
+    // request) - see utils/idempotency.js and salesBillController.createSalesBill. Absent on
+    // every request that doesn't send one (every existing caller, unaffected) - the unique
+    // index below is SPARSE specifically so multiple such documents never collide with each
+    // other over a shared "no key" value.
+    idempotencyKey: { type: String },
+    // Hash of the request's material fields (party/items/billType/date/paymentMode) at
+    // creation time - lets a reused key be distinguished as "the same request, safe to
+    // replay" vs "a different request, reject with 409" without re-comparing full payloads.
+    idempotencyRequestHash: { type: String },
   },
   { timestamps: true }
 );
+
+salesBillSchema.index({ idempotencyKey: 1 }, { unique: true, sparse: true });
 
 module.exports = mongoose.model("SalesBill", salesBillSchema);

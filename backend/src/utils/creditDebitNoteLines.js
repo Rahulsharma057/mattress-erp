@@ -48,7 +48,12 @@ const resolveLineVariantFromBill = (line, billItems) => {
 // Guards against returning more than was ever billed, PER LINE (item+variant), not merged
 // across every size of an item - see the file header for why that merge was a real bug.
 // `requestItems`/`billItems`/each prior note's `items` must already carry a resolved
-// `variant` (see resolveLineVariantFromBill above).
+// `variant` (see resolveLineVariantFromBill above). Kept as its own self-contained
+// implementation (not delegating to utils/quantityBounds.js, even though the logic is
+// equivalent) so this file's existing, tested error messages and behavior are never put at
+// risk by a change made for a different feature - see quantityBounds.js for the generic
+// version, reused as-is by Sample Issue returns/transfers
+// (controllers/sampleMovementController.js).
 // @throws Error on the first line that would over-return.
 const checkReturnableQuantity = (billItems, priorNoteItems, requestItems) => {
   const alreadyReturned = {};

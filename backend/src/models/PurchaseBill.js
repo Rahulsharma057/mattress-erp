@@ -14,8 +14,16 @@ const purchaseBillSchema = new mongoose.Schema(
     // tracks whether the bill itself is still in effect. See purchaseBillController.cancelPurchaseBill.
     status: { type: String, enum: ["confirmed", "cancelled"], default: "confirmed" },
     createdBy: { type: mongoose.Schema.Types.ObjectId, ref: "User", required: true },
+
+    // Server-side duplicate-submission protection - see utils/idempotency.js and
+    // purchaseBillController.createPurchaseBill. Mirrors models/SalesBill.js's field exactly;
+    // see that file's comment for the full rationale.
+    idempotencyKey: { type: String },
+    idempotencyRequestHash: { type: String },
   },
   { timestamps: true }
 );
+
+purchaseBillSchema.index({ idempotencyKey: 1 }, { unique: true, sparse: true });
 
 module.exports = mongoose.model("PurchaseBill", purchaseBillSchema);

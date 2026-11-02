@@ -1,3 +1,4 @@
+
 const express = require("express");
 const cors = require("cors");
 const helmet = require("helmet");
@@ -28,66 +29,70 @@ const settingsRoutes = require("./routes/settingsRoutes");
 
 const app = express();
 
-// Trust the first proxy hop (Render/Railway/Nginx) so req.ip / x-forwarded-for and the
-// rate limiter behave correctly behind a load balancer.
 app.set("trust proxy", 1);
 
-// --- Security & performance middleware ---
+// Security & Performance
 app.use(helmet());
 app.use(compression());
 
-// CORS: restrict to a comma-separated whitelist in production via CORS_ORIGINS,
-
+// CORS Configuration
 const corsOrigins = (process.env.CORS_ORIGINS || "")
   .split(",")
   .map((origin) => origin.trim().replace(/\/+$/, ""))
   .filter(Boolean);
 
+const isAllowedVercelOrigin = (hostname) => {
+  const host = hostname.toLowerCase();
+
+  // Permanent production frontend
+  if (host === "mattress-erp.vercel.app") {
+    return true;
+  }
+
+  // Dynamic Vercel preview deployments.
+  // Allows changing deployment hashes/suffixes for this project/team.
+  const previewPattern =
+    /^mattress-[a-z0-9-]+-rahulsharma3-9031s-projects\.vercel\.app$/i;
+
+  return previewPattern.test(host);
+};
+
 app.use(
   cors({
     origin: (origin, callback) => {
-      // Allow requests without Origin (e.g. server-to-server, health checks)
+      // Requests without Origin (health checks/server-to-server)
       if (!origin) {
         return callback(null, true);
       }
 
-      let hostname;
+      let parsedUrl;
 
       try {
-        hostname = new URL(origin).hostname.toLowerCase();
+        parsedUrl = new URL(origin);
       } catch {
         return callback(new Error("Invalid CORS origin"));
       }
 
+      const hostname = parsedUrl.hostname.toLowerCase();
       const normalizedOrigin = origin.replace(/\/+$/, "");
 
-      // Exact origins configured in environment variables
       const explicitlyAllowed = corsOrigins.includes(normalizedOrigin);
 
-      // Permanent production frontend
-      const productionDomain =
-        hostname === "mattress-erp.vercel.app";
+      const vercelAllowed = isAllowedVercelOrigin(hostname);
 
-      // Dynamic preview URLs for your Vercel project/team
-     
-const vercelPreview =
-  /^mattress-[a-z0-9-]+-rahulsharma3-9031s-projects\.vercel\.app$/i.test(
-    hostname
-  );
-
-      // Allow localhost only outside production
       const localDevelopment =
         process.env.NODE_ENV !== "production" &&
         /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/i.test(origin);
 
       if (
         explicitlyAllowed ||
-        productionDomain ||
-        vercelPreview ||
+        vercelAllowed ||
         localDevelopment
       ) {
         return callback(null, true);
       }
+
+      logger.warn(`CORS blocked origin: ${origin}`);
 
       return callback(new Error(`CORS blocked origin: ${origin}`));
     },
@@ -114,20 +119,39 @@ const vercelPreview =
   })
 );
 
+// Body Parsing
 app.use(express.json({ limit: "2mb" }));
-app.use(mongoSanitize()); // strips $/. operators from user input - blocks NoSQL injection
-app.use(hpp()); // guards against HTTP parameter pollution
 
+// Input Security
+app.use(mongoSanitize());
+app.use(hpp());
+
+// Logging
 if (process.env.NODE_ENV !== "production") {
   app.use(morgan("dev"));
 } else {
-  app.use(morgan("combined", { stream: { write: (msg) => logger.info(msg.trim()) } }));
+  app.use(
+    morgan("combined", {
+      stream: {
+        write: (msg) => logger.info(msg.trim()),
+      },
+    })
+  );
 }
 
+// Rate Limiting
 app.use("/api", apiLimiter);
 
-app.get("/api/health", (req, res) => res.json({ status: "ok", service: "mattress-erp-backend", time: new Date().toISOString() }));
+// Health Check
+app.get("/api/health", (req, res) => {
+  res.json({
+    status: "ok",
+    service: "mattress-erp-backend",
+    time: new Date().toISOString(),
+  });
+});
 
+// API Routes
 app.use("/api/auth", authRoutes);
 app.use("/api/users", userRoutes);
 app.use("/api/masters", masterRoutes);
@@ -144,6 +168,7 @@ app.use("/api/reports", reportRoutes);
 app.use("/api/uploads", uploadRoutes);
 app.use("/api/settings", settingsRoutes);
 
+// Error Handling
 app.use(notFound);
 app.use(errorHandler);
 

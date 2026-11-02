@@ -16,6 +16,7 @@ import ShoppingCartIcon from "@mui/icons-material/ShoppingCart";
 import LocalShippingIcon from "@mui/icons-material/LocalShipping";
 import AccountBalanceIcon from "@mui/icons-material/AccountBalance";
 import StorefrontIcon from "@mui/icons-material/Storefront";
+import CardGiftcardIcon from "@mui/icons-material/CardGiftcard";
 import FactCheckIcon from "@mui/icons-material/FactCheck";
 import PaymentsIcon from "@mui/icons-material/Payments";
 import BarChartIcon from "@mui/icons-material/BarChart";
@@ -42,6 +43,7 @@ const ICONS: Record<string, React.ReactElement> = {
   localShipping: <LocalShippingIcon fontSize="small" />,
   accountBalance: <AccountBalanceIcon fontSize="small" />,
   storefront: <StorefrontIcon fontSize="small" />,
+  cardGiftcard: <CardGiftcardIcon fontSize="small" />,
   factCheck: <FactCheckIcon fontSize="small" />,
   payments: <PaymentsIcon fontSize="small" />,
   barChart: <BarChartIcon fontSize="small" />,
