@@ -15,6 +15,7 @@ import LocalShippingOutlinedIcon from "@mui/icons-material/LocalShippingOutlined
 import EditOutlinedIcon from "@mui/icons-material/EditOutlined";
 import PictureAsPdfOutlinedIcon from "@mui/icons-material/PictureAsPdfOutlined";
 import api from "@/lib/api";
+import PageLoader from "@/components/PageLoader";
 
 interface RemainingLine {
   // lineKey identifies EXACTLY this bill line (see backend utils/dispatchQuantities) - use it
@@ -203,23 +204,29 @@ export default function DispatchPage() {
   const [shipToForm, setShipToForm] = useState<ShipToForm>({ ...emptyShipToForm });
   const [transportForm, setTransportForm] = useState<TransportForm>({ ...emptyTransportForm });
 
+  const [loading, setLoading] = useState(true);
   const loadData = async () => {
     // allSettled, not all - these three are independent, and Promise.all would let ONE
     // failing/slow request wipe out data that DID load successfully (same bug already fixed
     // in Sales/Purchase/Production - see the matching note in sales/page.tsx's loadData).
-    const [billRes, partyRes, dispatchRes] = await Promise.allSettled([
-      api.get("/dispatch/dispatchable-bills"),
-      api.get("/masters/ledgers", { params: { entityType: "dealer" } }),
-      api.get("/dispatch", { params: {
-        page: dispatchesPage + 1, limit: dispatchesRowsPerPage,
-        search: dispatchesSearch || undefined,
-      } }),
-    ]);
-    if (billRes.status === "fulfilled") setDispatchableBills(billRes.value.data);
-    if (partyRes.status === "fulfilled") setParties(partyRes.value.data);
-    if (dispatchRes.status === "fulfilled") {
-      setDispatches(dispatchRes.value.data.dispatches);
-      setDispatchesTotal(dispatchRes.value.data.pagination.total);
+    setLoading(true);
+    try {
+      const [billRes, partyRes, dispatchRes] = await Promise.allSettled([
+        api.get("/dispatch/dispatchable-bills"),
+        api.get("/masters/ledgers", { params: { entityType: "dealer" } }),
+        api.get("/dispatch", { params: {
+          page: dispatchesPage + 1, limit: dispatchesRowsPerPage,
+          search: dispatchesSearch || undefined,
+        } }),
+      ]);
+      if (billRes.status === "fulfilled") setDispatchableBills(billRes.value.data);
+      if (partyRes.status === "fulfilled") setParties(partyRes.value.data);
+      if (dispatchRes.status === "fulfilled") {
+        setDispatches(dispatchRes.value.data.dispatches);
+        setDispatchesTotal(dispatchRes.value.data.pagination.total);
+      }
+    } finally {
+      setLoading(false);
     }
   };
 
@@ -382,6 +389,9 @@ export default function DispatchPage() {
             <Typography variant="body2" color="text.secondary">{dispatchesTotal} dispatch{dispatchesTotal === 1 ? "" : "es"}</Typography>
           </Box>
         </Box>
+        {loading && dispatches.length === 0 ? (
+          <PageLoader label="Loading dispatches..." />
+        ) : (
         <TableContainer sx={{ overflowX: "auto" }}>
           <Table size="small" sx={{ ...tableSx, minWidth: 900 }}>
             <TableHead>
@@ -452,6 +462,7 @@ export default function DispatchPage() {
             </TableBody>
           </Table>
         </TableContainer>
+        )}
         <TablePagination
           component="div" count={dispatchesTotal} page={dispatchesPage} onPageChange={(_, p) => setDispatchesPage(p)}
           rowsPerPage={dispatchesRowsPerPage} onRowsPerPageChange={(e) => { setDispatchesRowsPerPage(Number(e.target.value)); setDispatchesPage(0); }}

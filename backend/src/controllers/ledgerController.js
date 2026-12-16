@@ -5,7 +5,9 @@ const PurchaseBill = require("../models/PurchaseBill");
 const Voucher = require("../models/Voucher");
 const Collection = require("../models/Collection");
 const Visit = require("../models/Visit");
+const Dispatch = require("../models/Dispatch");
 const generateBillNumber = require("../utils/generateBillNumber");
+const { findReferenceBlockers, buildDeleteBlockMessage } = require("../utils/referentialGuard");
 const paginate = require("../utils/paginate");
 const { getOpenInvoicesForParty, getAgingForParty, getOpenBillsForSupplier, getPayableAgingForSupplier } = require("../services/outstandingCalc");
 const { partyGroupFilter } = require("../utils/partyLedgerFilter");
@@ -42,7 +44,8 @@ const getLedgers = asyncHandler(async (req, res) => {
   const query = Ledger.find(filter)
     .populate("accountGroup", "name nature")
     .populate("salesman", "name email")
-    .sort({ name: 1 });
+    .sort({ name: 1 })
+    .lean(); // this list is fetched on almost every page's dropdown - read-only, never saved
 
   if (!req.query.page) {
     const ledgers = await query.limit(500);
@@ -64,6 +67,18 @@ const getLedgerById = asyncHandler(async (req, res) => {
   res.json(ledger);
 });
 
+// Shared by updateLedger (admin reassignment) and assignDealerToSelf (salesman
+// self-assignment) - closes whichever salesmanHistory entry is currently open and opens a
+// new one for `newSalesman`. Does not touch balances/transactions - history only.
+const applySalesmanReassignment = (ledger, newSalesman, { reason, assignedBy } = {}) => {
+  ledger.salesman = newSalesman;
+  const open = ledger.salesmanHistory.find((h) => !h.assignedTo);
+  if (open) open.assignedTo = new Date();
+  if (newSalesman) {
+    ledger.salesmanHistory.push({ salesman: newSalesman, assignedFrom: new Date(), assignedTo: null, reason, assignedBy });
+  }
+};
+
 // Salesman assignment changes are tracked as history, not just overwritten - see
 // Ledger.salesmanHistory. Historical sales/visits/collections already store their own
 // salesman reference directly, so this never rewrites past transactions; it only answers
@@ -80,22 +95,71 @@ const updateLedger = asyncHandler(async (req, res) => {
 
   Object.assign(ledger, req.body);
   if (salesmanChanged) {
-    ledger.salesman = newSalesman;
-    const open = ledger.salesmanHistory.find((h) => !h.assignedTo);
-    if (open) open.assignedTo = new Date();
-    if (newSalesman) ledger.salesmanHistory.push({ salesman: newSalesman, assignedFrom: new Date(), assignedTo: null });
+    applySalesmanReassignment(ledger, newSalesman, { assignedBy: req.user._id });
   }
 
   await ledger.save();
   res.json(ledger);
 });
 
+// @desc A salesman assigns an UNASSIGNED dealer to themselves (self-service - see
+//       salesmanRoutes.js). Identity is always taken from req.user, never from the request
+//       body, so a salesman can only ever assign a dealer to themselves. Moving a dealer
+//       AWAY from its current salesman stays admin-only (updateLedger above) - this action
+//       only succeeds when the dealer has no salesman yet.
+// @route POST /api/salesman/dealers/:ledgerId/assign
+const assignDealerToSelf = asyncHandler(async (req, res) => {
+  // Defense in depth: allowRoles("salesman") already lets super_admin through (it always
+  // does, by design elsewhere in this app), but this specific action only makes sense for an
+  // actual salesman assigning themselves a dealer - so enforce that exactly here.
+  if (req.user.role !== "salesman") {
+    res.status(403);
+    throw new Error("Only a salesman can self-assign a dealer");
+  }
+
+  const ledger = await Ledger.findById(req.params.ledgerId);
+  if (!ledger) {
+    res.status(404);
+    throw new Error("Dealer not found");
+  }
+
+  if (ledger.salesman) {
+    if (String(ledger.salesman) === String(req.user._id)) {
+      res.status(400);
+      throw new Error("This dealer is already assigned to you");
+    }
+    res.status(409);
+    throw new Error("This dealer is currently assigned to another salesman. Ask an Admin to reassign it.");
+  }
+
+  applySalesmanReassignment(ledger, req.user._id, { reason: req.body.reason.trim(), assignedBy: req.user._id });
+  await ledger.save();
+  await ledger.populate("salesman", "name email");
+  res.json(ledger);
+});
+
 const deleteLedger = asyncHandler(async (req, res) => {
-  const ledger = await Ledger.findByIdAndDelete(req.params.id);
+  const ledger = await Ledger.findById(req.params.id);
   if (!ledger) {
     res.status(404);
     throw new Error("Ledger not found");
   }
+
+  const blockers = await findReferenceBlockers([
+    { model: SalesBill, query: { party: ledger._id }, label: "Sales Bill(s)" },
+    { model: PurchaseBill, query: { supplier: ledger._id }, label: "Purchase Bill(s)" },
+    { model: Voucher, query: { $or: [{ ledger: ledger._id }, { counterLedger: ledger._id }] }, label: "Voucher(s)" },
+    { model: Collection, query: { party: ledger._id }, label: "Collection(s)" },
+    { model: Visit, query: { party: ledger._id }, label: "Visit(s)" },
+    { model: Dispatch, query: { party: ledger._id }, label: "Dispatch(es)" },
+  ]);
+  const blockMessage = buildDeleteBlockMessage("Ledger", blockers);
+  if (blockMessage) {
+    res.status(409);
+    throw new Error(blockMessage);
+  }
+
+  await ledger.deleteOne();
   res.json({ message: "Ledger deleted" });
 });
 
@@ -257,5 +321,5 @@ const getAging = asyncHandler(async (req, res) => {
 
 module.exports = {
   createLedger, getLedgers, getLedgerById, updateLedger, deleteLedger, getLedgerTransactions,
-  getOpenInvoices, getOpenPurchaseBills, getAging, getDealerHistory,
+  getOpenInvoices, getOpenPurchaseBills, getAging, getDealerHistory, assignDealerToSelf,
 };

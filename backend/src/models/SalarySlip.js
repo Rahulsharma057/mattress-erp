@@ -27,4 +27,10 @@ const salarySlipSchema = new mongoose.Schema(
 
 salarySlipSchema.index({ employee: 1, month: 1, year: 1 }, { unique: true });
 
+// getSalarySlips' unfiltered admin view (every slip, most recent period first) doesn't use
+// `employee` as a filter, so it can't use the compound index above (employee isn't a prefix
+// match without it) - this is a separate, deliberately low-cardinality collection so low
+// priority, but cheap to add.
+salarySlipSchema.index({ year: -1, month: -1 });
+
 module.exports = mongoose.model("SalarySlip", salarySlipSchema);

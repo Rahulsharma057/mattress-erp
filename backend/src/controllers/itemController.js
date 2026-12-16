@@ -2,14 +2,19 @@ const asyncHandler = require("express-async-handler");
 const Item = require("../models/Item");
 const ItemVariant = require("../models/ItemVariant");
 const StockTransaction = require("../models/StockTransaction");
+const SalesBill = require("../models/SalesBill");
+const PurchaseBill = require("../models/PurchaseBill");
+const BillOfMaterial = require("../models/BillOfMaterial");
+const WorkOrder = require("../models/WorkOrder");
 const generateBillNumber = require("../utils/generateBillNumber");
 const paginate = require("../utils/paginate");
+const { findReferenceBlockers, buildDeleteBlockMessage } = require("../utils/referentialGuard");
 
 // Stock-movement types that bring stock IN vs take it OUT - used below to total up each
 // variant's lifetime received/issued, same classification applyVariantStockDelta's callers
 // already use for the sign of their own $inc.
-const RECEIVED_TYPES = ["receive", "scrap_return", "purchase_in", "sales_return", "production_output"];
-const ISSUED_TYPES = ["scrap_issue", "sale_out", "purchase_return", "bom_consumption"];
+const RECEIVED_TYPES = ["receive", "scrap_return", "purchase_in", "sales_return", "production_output", "grn_receipt", "sample_return"];
+const ISSUED_TYPES = ["scrap_issue", "sale_out", "purchase_return", "bom_consumption", "grn_cancelled", "sample_issue"];
 
 const createItem = asyncHandler(async (req, res) => {
   const productCode = req.body.productCode || await generateBillNumber(Item, "PRD", "productCode", 6);
@@ -59,11 +64,27 @@ const updateItem = asyncHandler(async (req, res) => {
 });
 
 const deleteItem = asyncHandler(async (req, res) => {
-  const item = await Item.findByIdAndDelete(req.params.id);
+  const item = await Item.findById(req.params.id);
   if (!item) {
     res.status(404);
     throw new Error("Item not found");
   }
+
+  const blockers = await findReferenceBlockers([
+    { model: StockTransaction, query: { item: item._id }, label: "Stock Transaction(s)" },
+    { model: SalesBill, query: { "items.item": item._id }, label: "Sales Bill(s)" },
+    { model: PurchaseBill, query: { "items.item": item._id }, label: "Purchase Bill(s)" },
+    { model: ItemVariant, query: { item: item._id }, label: "specification/variant(s)" },
+    { model: WorkOrder, query: { item: item._id }, label: "Work Order(s)" },
+    { model: BillOfMaterial, query: { $or: [{ finishedItem: item._id }, { "components.item": item._id }] }, label: "Bill of Material(s)" },
+  ]);
+  const blockMessage = buildDeleteBlockMessage("Item", blockers);
+  if (blockMessage) {
+    res.status(409);
+    throw new Error(blockMessage);
+  }
+
+  await item.deleteOne();
   res.json({ message: "Item deleted" });
 });
 

@@ -75,4 +75,12 @@ const voucherSchema = new mongoose.Schema(
   { timestamps: true }
 );
 
+// getVouchers' unfiltered date-sorted view, and the `ledger`/`counterLedger` equality match
+// used both by its own ?ledger= filter and by getLedgerTransactions/getLedgerStatement's
+// `$or:[{ledger},{counterLedger}]` (an $or runs each branch as its own index scan, so both
+// sides need their own index, not one compound) - all unindexed collection scans before this.
+voucherSchema.index({ date: -1 });
+voucherSchema.index({ ledger: 1 });
+voucherSchema.index({ counterLedger: 1 });
+
 module.exports = mongoose.model("Voucher", voucherSchema);

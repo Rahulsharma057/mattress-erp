@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import ThemeRegistry from "@/components/ThemeRegistry";
 import SnackbarProvider from "@/components/SnackbarProvider";
+import { appFont } from "@/lib/fonts";
 
 export const metadata: Metadata = {
   title: "Mattress ERP - Sunrise Foam Industries",
@@ -10,7 +11,7 @@ export const metadata: Metadata = {
 export default function RootLayout({ children }: { children: React.ReactNode }) {
   return (
     <html lang="en">
-      <body>
+      <body className={appFont.className}>
         <ThemeRegistry>
           <SnackbarProvider>{children}</SnackbarProvider>
         </ThemeRegistry>

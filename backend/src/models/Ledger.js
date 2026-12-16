@@ -38,6 +38,8 @@ const ledgerSchema = new mongoose.Schema(
         salesman: { type: mongoose.Schema.Types.ObjectId, ref: "User" },
         assignedFrom: { type: Date, default: Date.now },
         assignedTo: { type: Date, default: null },
+        reason: { type: String }, // optional - set when a salesman self-assigns themselves
+        assignedBy: { type: mongoose.Schema.Types.ObjectId, ref: "User" }, // who made this change
         _id: false,
       },
     ],

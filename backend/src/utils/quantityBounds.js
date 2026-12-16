@@ -10,14 +10,15 @@ const idStr = (v) => (v == null ? null : String(v._id ?? v));
 const lineKey = (l) => `${idStr(l.item)}:${idStr(l.variant) || "none"}`;
 
 // @param sourceItems - the original document's own line items (what's available to draw down
-//   - a Sales Bill's `items`, or a Sample Issue's `items`).
+//   - a Sales Bill's `items`, a Sample Issue's `items`, or a GRN's `items`).
 // @param priorConsumptions - array of arrays of already-applied lines (e.g. every prior
-//   Credit Note's `items`, or every prior Sample Return/Transfer's `items`) - each inner
-//   array is one prior document's lines.
-// @param requestItems - the new lines being requested now, each already carrying a resolved
-//   `variant` (never match by item id alone once there's more than one line for that item).
-// @throws Error on the first line that would draw down more than remains.
-const checkQuantityBound = (sourceItems, priorConsumptions, requestItems) => {
+//   Credit Note's `items`, every prior Sample Return/Transfer's `items`, or every prior
+//   Purchase Bill's `items` billed against a GRN) - each inner array is one prior document's
+//   lines.
+// @returns { availableByLine, remainingByLine } - both keyed by lineKey. Used directly by
+//   callers that need to SHOW the remaining amount (e.g. grnController.getGRNById listing how
+//   much of each GRN line is still unbilled), not just reject an over-request.
+const computeAvailability = (sourceItems, priorConsumptions) => {
   const alreadyConsumed = {};
   for (const prior of priorConsumptions || []) {
     for (const line of prior) {
@@ -32,18 +33,31 @@ const checkQuantityBound = (sourceItems, priorConsumptions, requestItems) => {
     availableByLine[key] = (availableByLine[key] || 0) + line.quantity;
   }
 
+  const remainingByLine = {};
+  for (const key of Object.keys(availableByLine)) {
+    remainingByLine[key] = availableByLine[key] - (alreadyConsumed[key] || 0);
+  }
+
+  return { availableByLine, remainingByLine };
+};
+
+// @param requestItems - the new lines being requested now, each already carrying a resolved
+//   `variant` (never match by item id alone once there's more than one line for that item).
+// @throws Error on the first line that would draw down more than remains.
+const checkQuantityBound = (sourceItems, priorConsumptions, requestItems) => {
+  const { availableByLine, remainingByLine } = computeAvailability(sourceItems, priorConsumptions);
+
   for (const line of requestItems || []) {
     const key = lineKey(line);
     const available = availableByLine[key];
     if (available === undefined) {
       throw new Error("One of the requested items/specifications was never on the source document");
     }
-    const consumedSoFar = alreadyConsumed[key] || 0;
-    const remaining = available - consumedSoFar;
+    const remaining = remainingByLine[key];
     if (line.quantity > remaining + 1e-9) {
-      throw new Error(`Cannot process ${line.quantity} of this item: only ${remaining} of the ${available} original is still available (${consumedSoFar} already used against this document)`);
+      throw new Error(`Cannot process ${line.quantity} of this item: only ${remaining} of the ${available} original is still available (${available - remaining} already used against this document)`);
     }
   }
 };
 
-module.exports = { lineKey, checkQuantityBound };
+module.exports = { lineKey, checkQuantityBound, computeAvailability };

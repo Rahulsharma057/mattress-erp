@@ -13,6 +13,7 @@ import CloseIcon from "@mui/icons-material/Close";
 import Inventory2OutlinedIcon from "@mui/icons-material/Inventory2Outlined";
 import api from "@/lib/api";
 import { useSnackbar } from "@/components/SnackbarProvider";
+import PageLoader from "@/components/PageLoader";
 
 interface Item { _id: string; name: string; unit: string; stockQty: number; reorderLevel: number; }
 interface StockTxn {
@@ -111,21 +112,27 @@ export default function StockPage() {
   const [saving, setSaving] = useState(false);
   const [createOpen, setCreateOpen] = useState(false);
 
+  const [loading, setLoading] = useState(true);
   const loadData = async () => {
     // allSettled, not all - these two are independent, and Promise.all would let ONE
     // failing/slow request wipe out data that DID load successfully (same bug already fixed
     // in Sales/Purchase/Production/Dispatch - see the matching note in sales/page.tsx's loadData).
-    const [itemRes, txnRes] = await Promise.allSettled([
-      api.get("/masters/items"),
-      api.get("/production/stock", { params: {
-        page: txnsPage + 1, limit: txnsRowsPerPage,
-        search: txnsSearch || undefined,
-      } }),
-    ]);
-    if (itemRes.status === "fulfilled") setItems(itemRes.value.data);
-    if (txnRes.status === "fulfilled") {
-      setTxns(txnRes.value.data.transactions);
-      setTxnsTotal(txnRes.value.data.pagination.total);
+    setLoading(true);
+    try {
+      const [itemRes, txnRes] = await Promise.allSettled([
+        api.get("/masters/items"),
+        api.get("/production/stock", { params: {
+          page: txnsPage + 1, limit: txnsRowsPerPage,
+          search: txnsSearch || undefined,
+        } }),
+      ]);
+      if (itemRes.status === "fulfilled") setItems(itemRes.value.data);
+      if (txnRes.status === "fulfilled") {
+        setTxns(txnRes.value.data.transactions);
+        setTxnsTotal(txnRes.value.data.pagination.total);
+      }
+    } finally {
+      setLoading(false);
     }
   };
 
@@ -188,6 +195,9 @@ export default function StockPage() {
             <Typography variant="body2" color="text.secondary">{txnsTotal} transaction{txnsTotal === 1 ? "" : "s"}</Typography>
           </Box>
         </Box>
+        {loading && txns.length === 0 ? (
+          <PageLoader label="Loading stock ledger..." />
+        ) : (
         <TableContainer sx={{ overflowX: "auto" }}>
           <Table size="small" sx={{ ...tableSx, minWidth: 760 }}>
             <TableHead>
@@ -223,6 +233,7 @@ export default function StockPage() {
             </TableBody>
           </Table>
         </TableContainer>
+        )}
         <TablePagination
           component="div" count={txnsTotal} page={txnsPage} onPageChange={(_, p) => setTxnsPage(p)}
           rowsPerPage={txnsRowsPerPage} onRowsPerPageChange={(e) => { setTxnsRowsPerPage(Number(e.target.value)); setTxnsPage(0); }}

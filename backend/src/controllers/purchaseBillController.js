@@ -12,6 +12,9 @@ const ItemVariant = require("../models/ItemVariant");
 const { getOrCreateVariant, applyVariantStockDelta } = require("../services/itemVariants");
 const paginate = require("../utils/paginate");
 const { readIdempotencyKey, findIdempotentReplay, isIdempotencyKeyConflict } = require("../utils/idempotency");
+const GoodsReceiptNote = require("../models/GoodsReceiptNote");
+const { resolveLineVariantFromGRN } = require("../utils/grnLines");
+const { checkQuantityBound } = require("../utils/quantityBounds");
 
 // Resolves the ItemVariant for every incoming line BEFORE tax/total calculation, so `variant`
 // rides along through computeLineAmounts's `{...line, amount}` spread and ends up stored on
@@ -38,12 +41,25 @@ const resolveLineVariants = async (items) => Promise.all((items || []).map(async
 // @desc Create a Purchase Bill / Purchase Order. Increases stock for confirmed bills and
 //       posts real double-entry accounting (Dr Purchase Account + Dr Input CGST/SGST/IGST,
 //       Cr Supplier) - see services/accountingPostings.
+//
+//       `fromGRN` (optional) bills against an already-received Goods Receipt Note (see
+//       models/GoodsReceiptNote.js) instead of a direct purchase: the goods already arrived
+//       and their stock was already added at GRN time, so this branch does NOT touch stock
+//       again - it only resolves each line to the GRN's own variant (never creates a new
+//       one - a GRN-billed line must be something that was actually received), bounds the
+//       requested quantity against what's still unbilled on that GRN (see
+//       utils/quantityBounds.checkQuantityBound, reused as-is), and posts the accounting.
+//       Without `fromGRN`, behavior is exactly as before this feature existed.
 const createPurchaseBill = asyncHandler(async (req, res) => {
-  const { billType = "purchase_bill", supplier, items, date } = req.body;
+  const { billType = "purchase_bill", supplier, items, date, fromGRN } = req.body;
 
   if (!items || items.length === 0) {
     res.status(400);
     throw new Error("At least one item line is required");
+  }
+  if (fromGRN && billType === "purchase_order") {
+    res.status(400);
+    throw new Error("A Purchase Order cannot reference a GRN - the goods have already been received, so this must be a real bill, not a draft order");
   }
 
   // Idempotency: see the matching block + comment in salesBillController.createSalesBill and
@@ -53,7 +69,7 @@ const createPurchaseBill = asyncHandler(async (req, res) => {
   if (idempotencyKey) {
     let check;
     try {
-      check = await findIdempotentReplay(PurchaseBill, idempotencyKey, { billType, supplier, items, date });
+      check = await findIdempotentReplay(PurchaseBill, idempotencyKey, { billType, supplier, items, date, fromGRN });
     } catch (err) {
       if (err.isIdempotencyConflict) { res.status(409); throw err; }
       throw err;
@@ -74,11 +90,33 @@ const createPurchaseBill = asyncHandler(async (req, res) => {
     throw new Error("Supplier/party not found");
   }
 
+  let grn;
+  if (fromGRN) {
+    grn = await GoodsReceiptNote.findById(fromGRN);
+    if (!grn || grn.cancelledAt) {
+      res.status(400);
+      throw new Error("Referenced GRN not found or cancelled");
+    }
+    if (String(grn.supplier) !== String(supplier)) {
+      res.status(400);
+      throw new Error("The referenced GRN does not belong to this supplier");
+    }
+  }
+
   // Resolve each line's specification into an ItemVariant BEFORE computing amounts, so
-  // `variant` rides through computeLineAmounts and gets saved on the bill.
+  // `variant` rides through computeLineAmounts and gets saved on the bill. Billing against a
+  // GRN resolves against ITS OWN lines only (never invents a new variant - see
+  // resolveLineVariantFromGRN); a direct bill (no GRN) may register a brand-new size exactly
+  // as before.
   let itemsWithVariant;
   try {
-    itemsWithVariant = await resolveLineVariants(items);
+    if (grn) {
+      itemsWithVariant = items.map((line) => ({ ...line, variant: resolveLineVariantFromGRN(line, grn.items) }));
+      const priorBills = await PurchaseBill.find({ fromGRN: grn._id, status: { $ne: "cancelled" } }).select("items");
+      checkQuantityBound(grn.items, priorBills.map((b) => b.items), itemsWithVariant);
+    } else {
+      itemsWithVariant = await resolveLineVariants(items);
+    }
   } catch (err) {
     res.status(400);
     throw err;
@@ -93,7 +131,7 @@ const createPurchaseBill = asyncHandler(async (req, res) => {
       try {
         [created] = await PurchaseBill.create([{
           billNumber, billType, date, supplier, items: computed, totalAmount, createdBy: req.user._id,
-          idempotencyKey, idempotencyRequestHash,
+          fromGRN: grn?._id, idempotencyKey, idempotencyRequestHash,
         }], { session });
       } catch (err) {
         if (idempotencyKey && isIdempotencyKeyConflict(err)) {
@@ -103,12 +141,17 @@ const createPurchaseBill = asyncHandler(async (req, res) => {
       }
 
       if (billType !== "purchase_order") {
-        for (const line of computed) {
-          await applyVariantStockDelta(line.variant, line.item, line.quantity, session);
-          await StockTransaction.create([{
-            type: "purchase_in", item: line.item, variant: line.variant, quantity: line.quantity,
-            remarks: `Purchased via ${billNumber}`, createdBy: req.user._id,
-          }], { session });
+        // Stock for a GRN-sourced bill was already added when the GRN itself was received -
+        // adding it again here would double-count it. A direct bill (no GRN) still moves
+        // stock exactly as before.
+        if (!grn) {
+          for (const line of computed) {
+            await applyVariantStockDelta(line.variant, line.item, line.quantity, session);
+            await StockTransaction.create([{
+              type: "purchase_in", item: line.item, variant: line.variant, quantity: line.quantity,
+              remarks: `Purchased via ${billNumber}`, createdBy: req.user._id,
+            }], { session });
+          }
         }
         await postPurchaseBillAccounting({ partyId: supplier, items: computed, totalAmount }, { session });
       }
@@ -149,7 +192,8 @@ const getPurchaseBills = asyncHandler(async (req, res) => {
     .populate("supplier", "name mobile")
     .populate("items.item", "name unit")
     .populate("items.variant", "sizeLabel")
-    .sort({ date: -1 });
+    .sort({ date: -1 })
+    .lean();
 
   if (!req.query.page) {
     const bills = await query.limit(500);
@@ -248,12 +292,21 @@ const cancelPurchaseBill = asyncHandler(async (req, res) => {
 
   await withTransaction(async (session) => {
     if (bill.billType !== "purchase_order") {
-      for (const line of bill.items) {
-        await applyVariantStockDelta(line.variant, line.item, -line.quantity, session); // remove the stock that came in
-        await StockTransaction.create([{
-          type: "purchase_return", item: line.item, variant: line.variant, quantity: line.quantity,
-          remarks: `Reversed - cancelled bill ${bill.billNumber}`, createdBy: req.user._id,
-        }], { session });
+      // A GRN-sourced bill never added stock itself (it was already added when the GRN was
+      // received - see createPurchaseBill's `fromGRN` branch), so cancelling it must NOT
+      // remove stock either - that stock is still real and still physically on hand; only
+      // this bill's accounting (the payable/GST posting) is being undone. Cancel the GRN
+      // itself (grnController.cancelGRN) if the physical receipt itself needs reversing - that
+      // is blocked once any bill like this one exists against it, so reaching this cancel
+      // first is the correct order.
+      if (!bill.fromGRN) {
+        for (const line of bill.items) {
+          await applyVariantStockDelta(line.variant, line.item, -line.quantity, session); // remove the stock that came in
+          await StockTransaction.create([{
+            type: "purchase_return", item: line.item, variant: line.variant, quantity: line.quantity,
+            remarks: `Reversed - cancelled bill ${bill.billNumber}`, createdBy: req.user._id,
+          }], { session });
+        }
       }
       await postPurchaseBillAccounting({ partyId: bill.supplier, items: bill.items, totalAmount: bill.totalAmount }, { reverse: true, session });
     }

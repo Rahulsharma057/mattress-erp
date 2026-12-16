@@ -29,4 +29,11 @@ const reviewExpenseClaimValidator = [
   body("status").isIn(["approved", "rejected"]).withMessage("Status must be approved or rejected"),
 ];
 
-module.exports = { createVisitValidator, createRoutePlanValidator, createExpenseClaimValidator, reviewExpenseClaimValidator, reviewCollectionValidator };
+const assignDealerValidator = [
+  body("reason").trim().notEmpty().withMessage("A reason is required to assign a dealer"),
+];
+
+module.exports = {
+  createVisitValidator, createRoutePlanValidator, createExpenseClaimValidator, reviewExpenseClaimValidator,
+  reviewCollectionValidator, assignDealerValidator,
+};

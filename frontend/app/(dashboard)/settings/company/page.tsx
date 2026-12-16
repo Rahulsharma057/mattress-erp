@@ -13,20 +13,21 @@ import ImageOutlinedIcon from "@mui/icons-material/ImageOutlined";
 import api from "@/lib/api";
 import { useSnackbar } from "@/components/SnackbarProvider";
 import ConfirmDialog from "@/components/ConfirmDialog";
+import PageLoader from "@/components/PageLoader";
 
 // Company profile used to fill the header/Bill-To/terms sections of printed invoices (see
 // backend models/CompanySettings.js + services/pdfGenerator.js's generateDispatchInvoicePDF)
 // instead of hardcoding them. Every field is optional - a section whose fields are all blank
 // is simply omitted from the printed invoice, never fabricated.
 //
-// NOTE: there is deliberately no company bank account here anymore. The invoice's "Payment
-// Received In" account is always resolved from the real receiving Ledger (see Ledger Master
-// and the backend's dispatchController.resolvePaymentReceivedInfo) - never from a configured
-// default here, which could drift from what a payment actually used.
+// Bank Details here is the ONE fixed "pay us here" account printed on every invoice
+// (Dispatch Invoice and the Invoices module), regardless of which real ledger a payment is
+// later reconciled against - see the backend model's note for why.
 interface CompanySettings {
   name: string;
   addressLine1: string; addressLine2: string;
   gstin: string; phone: string; email: string; website: string;
+  bankName: string; bankAccountHolderName: string; bankAccountNumber: string; bankIfscCode: string; bankBranch: string;
   termsAndConditions: string[];
   logoUrl?: string;
 }
@@ -34,6 +35,7 @@ interface CompanySettings {
 const empty: CompanySettings = {
   name: "", addressLine1: "", addressLine2: "",
   gstin: "", phone: "", email: "", website: "",
+  bankName: "", bankAccountHolderName: "", bankAccountNumber: "", bankIfscCode: "", bankBranch: "",
   termsAndConditions: [],
 };
 
@@ -157,7 +159,7 @@ export default function CompanySettingsPage() {
     }
   };
 
-  if (loading) return <Typography color="text.secondary">Loading...</Typography>;
+  if (loading) return <PageLoader label="Loading company settings..." />;
 
   return (
     <>
@@ -166,7 +168,7 @@ export default function CompanySettingsPage() {
         <Box>
           <Typography variant="h6" fontWeight={700} lineHeight={1.2} sx={{ color: T.ink }}>Company Settings</Typography>
           <Typography variant="caption" color="text.secondary">
-            Used to fill the header and terms on printed Dispatch Invoices. The payment-received account is always resolved from the real receiving ledger, not configured here. Leave anything unknown blank - it's simply left off the printed invoice.
+            Used to fill the header, terms, and bank details on every printed invoice (Dispatch Invoice and the Invoices module). Leave anything unknown blank - it's simply left off the printed invoice.
           </Typography>
         </Box>
       </Box>
@@ -233,6 +235,22 @@ export default function CompanySettingsPage() {
               <Grid item xs={12} sm={6}><TextField fullWidth size="small" label="Phone" value={form.phone} onChange={set("phone")} /></Grid>
               <Grid item xs={12} sm={6}><TextField fullWidth size="small" label="Email" value={form.email} onChange={set("email")} /></Grid>
               <Grid item xs={12} sm={6}><TextField fullWidth size="small" label="Website" value={form.website} onChange={set("website")} /></Grid>
+            </Grid>
+          </Paper>
+        </Grid>
+
+        <Grid item xs={12} md={6}>
+          <Paper variant="outlined" sx={cardSx}>
+            <Typography sx={sectionLabelSx} mb={1.5}>Bank Details</Typography>
+            <Typography variant="caption" color="text.secondary" display="block" mb={1.5}>
+              Printed as the fixed "pay us here" account on every invoice. Leave blank to omit the section entirely.
+            </Typography>
+            <Grid container spacing={1.5}>
+              <Grid item xs={12} sm={6}><TextField fullWidth size="small" label="Bank Name" value={form.bankName} onChange={set("bankName")} /></Grid>
+              <Grid item xs={12} sm={6}><TextField fullWidth size="small" label="Account Holder Name" value={form.bankAccountHolderName} onChange={set("bankAccountHolderName")} /></Grid>
+              <Grid item xs={12} sm={6}><TextField fullWidth size="small" label="Account Number" value={form.bankAccountNumber} onChange={set("bankAccountNumber")} /></Grid>
+              <Grid item xs={12} sm={6}><TextField fullWidth size="small" label="IFSC Code" value={form.bankIfscCode} onChange={set("bankIfscCode")} /></Grid>
+              <Grid item xs={12}><TextField fullWidth size="small" label="Branch" value={form.bankBranch} onChange={set("bankBranch")} /></Grid>
             </Grid>
           </Paper>
         </Grid>

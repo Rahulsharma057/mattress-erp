@@ -3,6 +3,7 @@ const SalesBill = require("../models/SalesBill");
 const Voucher = require("../models/Voucher");
 const Ledger = require("../models/Ledger");
 const StockTransaction = require("../models/StockTransaction");
+const Dispatch = require("../models/Dispatch");
 const ItemVariant = require("../models/ItemVariant");
 const { postSalesBillAccounting } = require("../services/accountingPostings");
 const { computeLineAmounts, round2 } = require("../utils/billCalc");
@@ -13,7 +14,9 @@ const { getOrCreateVariant, applyVariantStockDelta } = require("../services/item
 const paginate = require("../utils/paginate");
 const { generateSalesInvoicePDF } = require("../services/pdfGenerator");
 const { resolveBillTo } = require("../utils/billToSnapshot");
+const { getOrCreateSettings } = require("./companySettingsController");
 const { readIdempotencyKey, findIdempotentReplay, isIdempotencyKeyConflict } = require("../utils/idempotency");
+const { resolveDealerBillFilter, dealerOwnsBill } = require("../utils/salesBillAccess");
 
 // Sales only ever SELLS a specification that already exists in stock - it never invents a new
 // one (that's Purchase/Work Order's job). If the line didn't name a variant at all (an item
@@ -209,8 +212,9 @@ const getSalesBills = asyncHandler(async (req, res) => {
   if (req.query.party) filter.party = req.query.party;
   if (req.query.salesman) filter.salesman = req.query.salesman;
   if (req.query.status) filter.status = req.query.status;
-  // Salesmen only ever see their own bills
+  // Salesmen only ever see their own bills; a dealer only ever sees their own purchases
   if (req.user.role === "salesman") filter.salesman = req.user._id;
+  Object.assign(filter, resolveDealerBillFilter(req.user.role, req.user.dealerLedger));
 
   if (req.query.search) {
     const safe = req.query.search.trim().replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
@@ -226,7 +230,8 @@ const getSalesBills = asyncHandler(async (req, res) => {
     .populate("salesman", "name")
     .populate("items.item", "name unit")
     .populate("items.variant", "sizeLabel")
-    .sort({ date: -1 });
+    .sort({ date: -1 })
+    .lean(); // read-only list - never mutated/saved after this
 
   if (!req.query.page) {
     const bills = await query.limit(500);
@@ -246,7 +251,7 @@ const getSalesBillById = asyncHandler(async (req, res) => {
     .populate("party").populate("salesman", "name")
     .populate({ path: "items.item", select: "name unit productCode hsn", populate: { path: "hsn", select: "code shortName" } })
     .populate("items.variant", "sizeLabel isUnspecified");
-  if (!bill) {
+  if (!bill || !dealerOwnsBill(req.user.role, req.user.dealerLedger, bill.party._id || bill.party)) {
     res.status(404);
     throw new Error("Sales bill not found");
   }
@@ -270,6 +275,13 @@ const sumReceivedForBill = async (billId) => {
 //       its full amount - so adding these up can never overstate what this invoice received.
 // @route GET /api/sales/:id/payments
 const getSalesBillPayments = asyncHandler(async (req, res) => {
+  if (req.user.role === "dealer") {
+    const bill = await SalesBill.findById(req.params.id).select("party");
+    if (!bill || !dealerOwnsBill(req.user.role, req.user.dealerLedger, bill.party)) {
+      res.status(404);
+      throw new Error("Sales bill not found");
+    }
+  }
   const vouchers = await Voucher.find({ voucherType: "receipt", "allocations.salesBill": req.params.id })
     .populate("counterLedger", "name")
     .sort({ date: -1 });
@@ -300,15 +312,16 @@ const getSalesBillInvoice = asyncHandler(async (req, res) => {
     .populate("party")
     .populate({ path: "items.item", select: "name unit productCode hsn", populate: { path: "hsn", select: "code shortName" } })
     .populate("items.variant", "sizeLabel isUnspecified");
-  if (!bill) {
+  if (!bill || !dealerOwnsBill(req.user.role, req.user.dealerLedger, bill.party._id || bill.party)) {
     res.status(404);
     throw new Error("Sales bill not found");
   }
 
   const amountPaid = await sumReceivedForBill(bill._id);
   const balanceDue = round2(bill.totalAmount - amountPaid);
+  const company = await getOrCreateSettings();
 
-  const pdfBuffer = await generateSalesInvoicePDF(bill, { partyDetails: resolveBillTo(bill), amountPaid, balanceDue });
+  const pdfBuffer = await generateSalesInvoicePDF(bill, { partyDetails: resolveBillTo(bill), amountPaid, balanceDue, company });
   res.setHeader("Content-Type", "application/pdf");
   res.setHeader("Content-Disposition", `inline; filename="${bill.billNumber}.pdf"`);
   res.send(pdfBuffer);
@@ -407,6 +420,18 @@ const cancelSalesBill = asyncHandler(async (req, res) => {
   if (bill.status === "cancelled") {
     res.status(400);
     throw new Error("Bill is already cancelled");
+  }
+
+  // Goods already physically dispatched (packing list / gate pass created) for this bill -
+  // blindly re-adding stock here would create a phantom increase that doesn't match reality,
+  // since the stock those goods represent has already left the building. A Dispatch record
+  // only ever exists once dispatch processing has actually started for a bill (see
+  // dispatchController - creating one never re-touches stock, it's pure logistics on top of
+  // the sale's own deduction), so its mere existence is the right signal here, not its status.
+  const existingDispatch = await Dispatch.findOne({ salesBill: bill._id });
+  if (existingDispatch) {
+    res.status(409);
+    throw new Error("Cannot cancel - goods have already been dispatched for this bill. Use a sales return/reversal instead.");
   }
 
   await withTransaction(async (session) => {

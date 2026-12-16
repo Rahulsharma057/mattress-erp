@@ -5,6 +5,7 @@ const generateBillNumber = require("../utils/generateBillNumber");
 const withTransaction = require("../utils/withTransaction");
 const { resolveSettlementLedgerName } = require("../utils/paymentModeLedgers");
 const { generateVoucherReceiptPDF } = require("../services/pdfGenerator");
+const { isWithinDeleteGraceWindow } = require("../utils/voucherDeleteGuard");
 const {
   validateAllocations, clipAllocationsToCurrentOutstanding,
   validatePurchaseAllocations, clipPurchaseAllocationsToCurrentOutstanding,
@@ -158,10 +159,16 @@ const getVouchers = asyncHandler(async (req, res) => {
     if (req.query.to) filter.date.$lte = new Date(req.query.to);
   }
 
+  // Unlike Sales/Purchase/Dispatch/GRN's equivalent list endpoints, this one never had a cap -
+  // the frontend (accounts/page.tsx) calls it with no pagination at all, so an unfiltered
+  // request would have returned every voucher ever posted. Matching the same .limit(500)
+  // fallback those other endpoints already use.
   const vouchers = await Voucher.find(filter)
     .populate("ledger", "name")
     .populate("counterLedger", "name")
-    .sort({ date: -1 });
+    .sort({ date: -1 })
+    .limit(500)
+    .lean();
   res.json(vouchers);
 });
 
@@ -180,6 +187,14 @@ const deleteVoucher = asyncHandler(async (req, res) => {
   if (voucher.voucherType === "credit_note" || voucher.voucherType === "debit_note") {
     res.status(400);
     throw new Error(`Use DELETE /api/accounts/${voucher.voucherType === "credit_note" ? "credit-notes" : "debit-notes"}/${voucher._id} to cancel a ${voucher.voucherType.replace("_", " ")} - it also reverses the linked revenue/GST and stock movement, which this endpoint cannot do.`);
+  }
+
+  // A hard delete leaves no trace - safe only for a same-day mistake, before anything else
+  // (a bank reconciliation, a filed return) may have already relied on this entry existing.
+  // Anything older must be corrected with an equal-and-opposite voucher instead.
+  if (!isWithinDeleteGraceWindow(voucher.createdAt)) {
+    res.status(409);
+    throw new Error("Cannot delete a voucher from a previous day - it may already be reflected in reconciled history. Post an equal and opposite voucher to reverse it instead.");
   }
 
   await withTransaction(async (session) => {

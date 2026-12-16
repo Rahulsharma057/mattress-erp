@@ -16,7 +16,9 @@ const getRoutePlans = asyncHandler(async (req, res) => {
   const plans = await RoutePlan.find(filter)
     .populate("salesman", "name")
     .populate("plannedParties", "name address mobile")
-    .sort({ date: -1 });
+    .sort({ date: -1 })
+    .limit(500)
+    .lean();
   res.json(plans);
 });
 

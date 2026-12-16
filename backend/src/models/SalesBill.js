@@ -58,4 +58,12 @@ const salesBillSchema = new mongoose.Schema(
 
 salesBillSchema.index({ idempotencyKey: 1 }, { unique: true, sparse: true });
 
+// List/report query patterns (getSalesBills, getLedgerTransactions, the Sales dashboard
+// aggregation) - without these every one was an unindexed collection scan: date-sorted with
+// no filter (plain admin/accountant view), filtered by party (a dealer's statement), and
+// filtered by salesman (every request from a salesman-role user, enforced by the backend).
+salesBillSchema.index({ date: -1 });
+salesBillSchema.index({ party: 1, date: -1 });
+salesBillSchema.index({ salesman: 1, date: -1 });
+
 module.exports = mongoose.model("SalesBill", salesBillSchema);

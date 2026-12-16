@@ -17,6 +17,7 @@ const createPurchaseBillValidator = [
   body("items.*.item").isMongoId().withMessage("Each line needs a valid item"),
   body("items.*.quantity").isFloat({ gt: 0 }).withMessage("Quantity must be greater than 0"),
   body("items.*.rate").isFloat({ min: 0 }).withMessage("Rate cannot be negative"),
+  body("fromGRN").optional().isMongoId().withMessage("Invalid GRN reference"),
 ];
 
 const updatePaymentStatusValidator = [

@@ -31,4 +31,9 @@ const expenseClaimSchema = new mongoose.Schema(
   { timestamps: true }
 );
 
+// Same approver-sees-all / salesman-sees-own split as Collection - see
+// expenseClaimController.getExpenseClaims.
+expenseClaimSchema.index({ date: -1 });
+expenseClaimSchema.index({ salesman: 1, date: -1 });
+
 module.exports = mongoose.model("ExpenseClaim", expenseClaimSchema);

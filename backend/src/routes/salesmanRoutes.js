@@ -3,13 +3,14 @@ const router = express.Router();
 const { protect } = require("../middleware/auth");
 const { allowRoles } = require("../middleware/rbac");
 const validate = require("../middleware/validate");
-const { createVisitValidator, createRoutePlanValidator, createExpenseClaimValidator, reviewExpenseClaimValidator, reviewCollectionValidator } = require("../validators/salesmanValidators");
+const { createVisitValidator, createRoutePlanValidator, createExpenseClaimValidator, reviewExpenseClaimValidator, reviewCollectionValidator, assignDealerValidator } = require("../validators/salesmanValidators");
 const { createIssueValidator, createReturnValidator, createTransferValidator } = require("../validators/sampleMovementValidators");
 
 const { createRoutePlan, getRoutePlans } = require("../controllers/routePlanController");
 const { createVisit, getVisits } = require("../controllers/visitController");
 const { createExpenseClaim, getExpenseClaims, reviewExpenseClaim } = require("../controllers/expenseClaimController");
 const { getCollections, reviewCollection } = require("../controllers/collectionController");
+const { assignDealerToSelf } = require("../controllers/ledgerController");
 const {
   createIssue, acknowledgeIssue, createReturn, createTransfer, listMovements, getCustodyBalance, listSalesmen, ISSUING_ROLES,
 } = require("../controllers/sampleMovementController");
@@ -36,6 +37,11 @@ router.put("/expense-claims/:id/review", allowRoles("super_admin", "admin"), rev
 // Created automatically by createVisit above - there is no direct POST /collections.
 router.get("/collections", allowRoles("super_admin", "admin", "accountant", "salesman"), getCollections);
 router.put("/collections/:id/review", allowRoles("super_admin", "admin", "accountant"), reviewCollectionValidator, validate, reviewCollection);
+
+// Dealer self-assignment: a salesman picking up an UNASSIGNED dealer themselves. Moving a
+// dealer away from its current salesman stays admin-only (PUT /masters/ledgers/:id) - see
+// ledgerController.assignDealerToSelf for the exact rules.
+router.post("/dealers/:ledgerId/assign", allowRoles("salesman"), assignDealerValidator, validate, assignDealerToSelf);
 
 // Sample Distribution / Salesman Custody. Issuing, recording a return, and arranging a
 // transfer are all warehouse/supervisory actions (see ISSUING_ROLES in the controller for

@@ -4,12 +4,28 @@ import { useEffect, useState } from "react";
 import {
   Typography, Box, Grid, TextField, MenuItem, Button, Table, TableHead,
   TableRow, TableCell, TableBody, Paper, TableContainer, Chip, Tabs, Tab, Link as MLink, Divider,
-  Dialog, DialogTitle, DialogContent, DialogActions, InputAdornment, IconButton,
+  Dialog, DialogTitle, DialogContent, DialogActions, InputAdornment, IconButton, Autocomplete,
 } from "@mui/material";
 import SearchIcon from "@mui/icons-material/Search";
 import VisibilityIcon from "@mui/icons-material/Visibility";
 import api from "@/lib/api";
 import { useAuthStore } from "@/store/authStore";
+import PageLoader from "@/components/PageLoader";
+import { useSnackbar } from "@/components/SnackbarProvider";
+
+// My Dealers/My Sales/Collections/Expense Claims only ever show the LOGGED-IN user's own
+// records - meaningful for a salesman, meaningless (empty, confusing) for an Admin/Super
+// Admin looking at their own account. Visit Logging and Dealer Lookup stay open to
+// Admin/Super Admin too - both are intentionally built for them (logging a visit on a
+// salesman's behalf, and read-only dealer oversight) - see the comments at their usage below.
+const TAB_DEFS = [
+  { key: "visit", label: "Visit Logging", roles: ["super_admin", "admin", "salesman"] },
+  { key: "dealers", label: "My Dealers", roles: ["salesman"] },
+  { key: "sales", label: "My Sales", roles: ["salesman"] },
+  { key: "collections", label: "Collections", roles: ["salesman"] },
+  { key: "claims", label: "Expense Claims", roles: ["salesman"] },
+  { key: "lookup", label: "Dealer Lookup", roles: ["super_admin", "admin", "salesman"] },
+] as const;
 
 interface Ledger { _id: string; name: string; dealerCode?: string; entityType?: string; creditLimit?: number; currentBalance?: number; salesman?: { name: string }; }
 interface LedgerEvent { type: string; date: string; reference: string; description: string; amount: number; drCr: string; runningBalance: number; }
@@ -63,7 +79,9 @@ const isOverLimit = (l: Ledger) => !!l.creditLimit && l.creditLimit > 0 && (l.cu
 
 export default function SalesmanPage() {
   const { user } = useAuthStore();
+  const { showMessage } = useSnackbar();
   const [tab, setTab] = useState(0);
+  const visibleTabs = TAB_DEFS.filter((t) => !!user?.role && (t.roles as readonly string[]).includes(user.role));
   const [parties, setParties] = useState<Ledger[]>([]);
   const [myDealers, setMyDealers] = useState<Ledger[]>([]);
   const [mySales, setMySales] = useState<MySale[]>([]);
@@ -79,6 +97,40 @@ export default function SalesmanPage() {
   const [saving, setSaving] = useState(false);
   const [uploading, setUploading] = useState(false);
 
+  // "Assign New Dealer" (My Dealers tab) - a salesman picking up an unassigned dealer
+  // themselves. Moving a dealer away from its CURRENT salesman stays admin-only (Ledger
+  // Master) - this dialog only ever succeeds against an unassigned dealer.
+  const [assignDealerOpen, setAssignDealerOpen] = useState(false);
+  const [assignDealerTarget, setAssignDealerTarget] = useState<Ledger | null>(null);
+  const [assignDealerReason, setAssignDealerReason] = useState("");
+  const [assignDealerSaving, setAssignDealerSaving] = useState(false);
+  const myDealerIds = new Set(myDealers.map((d) => d._id));
+  const assignableDealers = parties.filter((p) => !myDealerIds.has(p._id));
+
+  const closeAssignDealer = () => {
+    setAssignDealerOpen(false);
+    setAssignDealerTarget(null);
+    setAssignDealerReason("");
+  };
+
+  const handleAssignDealer = async () => {
+    if (!assignDealerTarget) return;
+    if (!assignDealerReason.trim()) {
+      showMessage("Reason is required", "error");
+      return;
+    }
+    setAssignDealerSaving(true);
+    try {
+      await api.post(`/salesman/dealers/${assignDealerTarget._id}/assign`, { reason: assignDealerReason.trim() });
+      showMessage(`${assignDealerTarget.name} assigned to you`, "success");
+      closeAssignDealer();
+      await loadData();
+    } finally {
+      // errors are already surfaced as a toast by the axios interceptor (lib/api.ts)
+      setAssignDealerSaving(false);
+    }
+  };
+
   // Dealer Lookup - any salesman can look up ANY dealer's 360 view (read-only), not just
   // their own assigned ones - useful for covering a colleague or checking before a visit.
   const [lookupSearch, setLookupSearch] = useState("");
@@ -88,26 +140,33 @@ export default function SalesmanPage() {
   const [lookupSummary, setLookupSummary] = useState<DealerSummary | null>(null);
   const [lookupAging, setLookupAging] = useState<{ buckets: Record<string, number>; invoices: AgingRow[] } | null>(null);
   const [lookupHistory, setLookupHistory] = useState<DealerHistory | null>(null);
+  const [lookupLoading, setLookupLoading] = useState(false);
 
+  const [loading, setLoading] = useState(true);
   const loadData = async () => {
     // allSettled, not all - one failing/slow request must not wipe out data that DID load
     // (see the matching note in sales/page.tsx's loadData).
-    const [partyRes, dealerRes, salesRes, visitRes, claimRes, collectionRes] = await Promise.allSettled([
-      // Only real dealers - previously no entityType filter, so Cash/Bank/Sales Account etc.
-      // showed up as if they were dealers a salesman could log a visit/collection against.
-      api.get("/masters/ledgers", { params: { entityType: "dealer" } }),
-      user?._id ? api.get("/masters/ledgers", { params: { entityType: "dealer", salesman: user._id } }) : Promise.resolve({ data: [] }),
-      api.get("/sales"),
-      api.get("/salesman/visits"),
-      api.get("/salesman/expense-claims"),
-      api.get("/salesman/collections"),
-    ]);
-    if (partyRes.status === "fulfilled") setParties(partyRes.value.data);
-    if (dealerRes.status === "fulfilled") setMyDealers(dealerRes.value.data);
-    if (salesRes.status === "fulfilled") setMySales(salesRes.value.data);
-    if (visitRes.status === "fulfilled") setVisits(visitRes.value.data);
-    if (claimRes.status === "fulfilled") setClaims(claimRes.value.data);
-    if (collectionRes.status === "fulfilled") setCollections(collectionRes.value.data);
+    setLoading(true);
+    try {
+      const [partyRes, dealerRes, salesRes, visitRes, claimRes, collectionRes] = await Promise.allSettled([
+        // Only real dealers - previously no entityType filter, so Cash/Bank/Sales Account etc.
+        // showed up as if they were dealers a salesman could log a visit/collection against.
+        api.get("/masters/ledgers", { params: { entityType: "dealer" } }),
+        user?._id ? api.get("/masters/ledgers", { params: { entityType: "dealer", salesman: user._id } }) : Promise.resolve({ data: [] }),
+        api.get("/sales"),
+        api.get("/salesman/visits"),
+        api.get("/salesman/expense-claims"),
+        api.get("/salesman/collections"),
+      ]);
+      if (partyRes.status === "fulfilled") setParties(partyRes.value.data);
+      if (dealerRes.status === "fulfilled") setMyDealers(dealerRes.value.data);
+      if (salesRes.status === "fulfilled") setMySales(salesRes.value.data);
+      if (visitRes.status === "fulfilled") setVisits(visitRes.value.data);
+      if (claimRes.status === "fulfilled") setClaims(claimRes.value.data);
+      if (collectionRes.status === "fulfilled") setCollections(collectionRes.value.data);
+    } finally {
+      setLoading(false);
+    }
   };
 
   // A salesman may only log a visit/collection against their OWN assigned dealers - the
@@ -194,15 +253,20 @@ export default function SalesmanPage() {
     setLookupTarget(l);
     setLookupTab(0);
     setLookupEvents([]); setLookupSummary(null); setLookupAging(null); setLookupHistory(null);
-    const [txnRes, agingRes, historyRes] = await Promise.all([
-      api.get(`/masters/ledgers/${l._id}/transactions`),
-      api.get(`/masters/ledgers/${l._id}/aging`),
-      api.get(`/masters/ledgers/${l._id}/dealer-history`),
-    ]);
-    setLookupEvents(txnRes.data.events);
-    setLookupSummary(txnRes.data.summary);
-    setLookupAging(agingRes.data);
-    setLookupHistory(historyRes.data);
+    setLookupLoading(true);
+    try {
+      const [txnRes, agingRes, historyRes] = await Promise.all([
+        api.get(`/masters/ledgers/${l._id}/transactions`),
+        api.get(`/masters/ledgers/${l._id}/aging`),
+        api.get(`/masters/ledgers/${l._id}/dealer-history`),
+      ]);
+      setLookupEvents(txnRes.data.events);
+      setLookupSummary(txnRes.data.summary);
+      setLookupAging(agingRes.data);
+      setLookupHistory(historyRes.data);
+    } finally {
+      setLookupLoading(false);
+    }
   };
 
   const filteredParties = parties.filter((p) =>
@@ -214,15 +278,10 @@ export default function SalesmanPage() {
       <Typography variant="h5" fontWeight={700} mb={2}>Salesman App</Typography>
 
       <Tabs value={tab} onChange={(_, v) => setTab(v)} sx={{ mb: 3 }}>
-        <Tab label="Visit Logging" />
-        <Tab label="My Dealers" />
-        <Tab label="My Sales" />
-        <Tab label="Collections" />
-        <Tab label="Expense Claims" />
-        <Tab label="Dealer Lookup" />
+        {visibleTabs.map((t) => <Tab key={t.key} label={t.label} />)}
       </Tabs>
 
-      {tab === 0 && (
+      {visibleTabs[tab]?.key === "visit" && (
         <>
           <Paper sx={{ p: 3, mb: 3 }}>
             <Grid container spacing={2} alignItems="center">
@@ -301,6 +360,9 @@ export default function SalesmanPage() {
             )}
           </Paper>
 
+          {loading && visits.length === 0 ? (
+            <PageLoader label="Loading visits..." />
+          ) : (
           <TableContainer component={Paper}>
             <Table>
               <TableHead>
@@ -330,6 +392,7 @@ export default function SalesmanPage() {
               </TableBody>
             </Table>
           </TableContainer>
+          )}
           <Typography variant="body2" color="text.secondary" mt={2}>
             A collection amount logged here goes to Accounts as <b>pending approval</b> - it does
             not touch the ledger yet. Once an Accountant/Admin approves it (Collections tab, or
@@ -339,12 +402,20 @@ export default function SalesmanPage() {
         </>
       )}
 
-      {tab === 1 && (
+      {visibleTabs[tab]?.key === "dealers" && (
         <>
-          <Typography variant="body2" color="text.secondary" mb={2}>
-            Dealers currently assigned to you. Keep an eye on Available Credit before taking a
-            new order - a bill that exceeds it will be blocked unless an Accountant/Admin overrides it.
-          </Typography>
+          <Box display="flex" justifyContent="space-between" alignItems="flex-start" mb={2} gap={2}>
+            <Typography variant="body2" color="text.secondary">
+              Dealers currently assigned to you. Keep an eye on Available Credit before taking a
+              new order - a bill that exceeds it will be blocked unless an Accountant/Admin overrides it.
+            </Typography>
+            <Button variant="contained" size="small" sx={{ whiteSpace: "nowrap" }} onClick={() => setAssignDealerOpen(true)}>
+              Assign New Dealer
+            </Button>
+          </Box>
+          {loading && myDealers.length === 0 ? (
+            <PageLoader label="Loading dealers..." />
+          ) : (
           <TableContainer component={Paper}>
             <Table>
               <TableHead>
@@ -375,10 +446,13 @@ export default function SalesmanPage() {
               </TableBody>
             </Table>
           </TableContainer>
+          )}
         </>
       )}
 
-      {tab === 2 && (
+      {visibleTabs[tab]?.key === "sales" && (loading && mySales.length === 0 ? (
+        <PageLoader label="Loading your sales..." />
+      ) : (
         <TableContainer component={Paper}>
           <Table>
             <TableHead>
@@ -406,9 +480,11 @@ export default function SalesmanPage() {
             </TableBody>
           </Table>
         </TableContainer>
-      )}
+      ))}
 
-      {tab === 3 && (
+      {visibleTabs[tab]?.key === "collections" && (loading && collections.length === 0 ? (
+        <PageLoader label="Loading collections..." />
+      ) : (
         <TableContainer component={Paper}>
           <Table>
             <TableHead>
@@ -451,9 +527,9 @@ export default function SalesmanPage() {
             </TableBody>
           </Table>
         </TableContainer>
-      )}
+      ))}
 
-      {tab === 4 && (
+      {visibleTabs[tab]?.key === "claims" && (
         <>
           <Paper sx={{ p: 3, mb: 3 }}>
             <Grid container spacing={2} alignItems="center">
@@ -489,6 +565,9 @@ export default function SalesmanPage() {
             </Grid>
           </Paper>
 
+          {loading && claims.length === 0 ? (
+            <PageLoader label="Loading expense claims..." />
+          ) : (
           <TableContainer component={Paper}>
             <Table>
               <TableHead>
@@ -514,10 +593,11 @@ export default function SalesmanPage() {
               </TableBody>
             </Table>
           </TableContainer>
+          )}
         </>
       )}
 
-      {tab === 5 && (
+      {visibleTabs[tab]?.key === "lookup" && (
         <>
           <Typography variant="body2" color="text.secondary" mb={2}>
             Look up any dealer - not just your own assigned ones - to check their outstanding,
@@ -528,6 +608,9 @@ export default function SalesmanPage() {
             onChange={(e) => setLookupSearch(e.target.value)} sx={{ mb: 2, maxWidth: 360 }}
             InputProps={{ startAdornment: <InputAdornment position="start"><SearchIcon fontSize="small" /></InputAdornment> }}
           />
+          {loading && parties.length === 0 ? (
+            <PageLoader label="Loading dealers..." />
+          ) : (
           <TableContainer component={Paper}>
             <Table size="small">
               <TableHead>
@@ -552,6 +635,7 @@ export default function SalesmanPage() {
               </TableBody>
             </Table>
           </TableContainer>
+          )}
         </>
       )}
 
@@ -574,6 +658,8 @@ export default function SalesmanPage() {
           <Tab label="Ledger" /><Tab label="Aging" /><Tab label="History" />
         </Tabs>
         <DialogContent>
+          {lookupLoading ? <PageLoader label="Loading dealer 360..." /> : (
+          <>
           {lookupTab === 0 && (
             <TableContainer>
               <Table size="small">
@@ -645,8 +731,39 @@ export default function SalesmanPage() {
               </TableContainer>
             </>
           )}
+          </>
+          )}
         </DialogContent>
         <DialogActions><Button onClick={() => setLookupTarget(null)}>Close</Button></DialogActions>
+      </Dialog>
+
+      <Dialog open={assignDealerOpen} onClose={closeAssignDealer} fullWidth maxWidth="sm">
+        <DialogTitle>Assign New Dealer</DialogTitle>
+        <DialogContent>
+          <Autocomplete
+            sx={{ mt: 1, mb: 2 }}
+            options={assignableDealers}
+            getOptionLabel={(d) => `${d.name}${d.dealerCode ? ` (${d.dealerCode})` : ""}`}
+            value={assignDealerTarget}
+            onChange={(_, v) => setAssignDealerTarget(v)}
+            renderInput={(params) => <TextField {...params} label="Dealer" placeholder="Search by name or code..." autoFocus />}
+          />
+          <TextField
+            fullWidth multiline minRows={2} label="Reason" required
+            value={assignDealerReason} onChange={(e) => setAssignDealerReason(e.target.value)}
+            error={assignDealerReason.trim() === "" && assignDealerReason !== ""}
+            helperText="Why are you taking on this dealer? (mandatory)"
+          />
+        </DialogContent>
+        <DialogActions>
+          <Button onClick={closeAssignDealer}>Cancel</Button>
+          <Button
+            variant="contained" disabled={!assignDealerTarget || !assignDealerReason.trim() || assignDealerSaving}
+            onClick={handleAssignDealer}
+          >
+            {assignDealerSaving ? "Assigning..." : "Assign"}
+          </Button>
+        </DialogActions>
       </Dialog>
     </>
   );

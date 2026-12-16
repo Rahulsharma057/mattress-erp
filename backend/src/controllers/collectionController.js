@@ -41,13 +41,18 @@ const getCollections = asyncHandler(async (req, res) => {
   if (req.query.party) filter.party = req.query.party;
   if (req.query.status) filter.status = req.query.status;
 
+  // No pagination support here, and (unlike Sales/Purchase/Dispatch/GRN) this had no cap at
+  // all either - matching their .limit(500) fallback so an unfiltered request can't return
+  // this collection's entire history.
   const collections = await Collection.find(filter)
     .populate("party", "name dealerCode")
     .populate("salesman", "name")
     .populate("approvedBy", "name")
     .populate("rejectedBy", "name")
     .populate("allocations.salesBill", "billNumber")
-    .sort({ date: -1 });
+    .sort({ date: -1 })
+    .limit(500)
+    .lean();
   res.json(collections);
 });
 

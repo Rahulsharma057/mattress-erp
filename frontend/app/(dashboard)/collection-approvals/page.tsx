@@ -6,6 +6,7 @@ import {
   Paper, TableContainer, Chip, Button, TextField,
 } from "@mui/material";
 import api from "@/lib/api";
+import PageLoader from "@/components/PageLoader";
 
 interface Allocation { salesBill: { _id: string; billNumber: string } | string; amount: number; }
 interface Collection {
@@ -42,8 +43,16 @@ export default function CollectionApprovalsPage() {
   const [collections, setCollections] = useState<Collection[]>([]);
   const [busyId, setBusyId] = useState<string | null>(null);
   const [reasonDraft, setReasonDraft] = useState<Record<string, string>>({});
+  const [loading, setLoading] = useState(true);
 
-  const loadData = async () => setCollections((await api.get("/salesman/collections")).data);
+  const loadData = async () => {
+    setLoading(true);
+    try {
+      setCollections((await api.get("/salesman/collections")).data);
+    } finally {
+      setLoading(false);
+    }
+  };
   useEffect(() => { loadData(); }, []);
 
   const act = async (id: string, status: "approved" | "rejected") => {
@@ -71,6 +80,10 @@ export default function CollectionApprovalsPage() {
         dealer&apos;s outstanding. Rejecting never touches the ledger.
       </Typography>
 
+      {loading && collections.length === 0 ? (
+        <Paper><PageLoader label="Loading collections..." /></Paper>
+      ) : (
+      <>
       <Typography variant="subtitle2" fontWeight={700} mb={1}>Pending Approval ({pending.length})</Typography>
       <TableContainer component={Paper} sx={{ mb: 4 }}>
         <Table>
@@ -153,6 +166,8 @@ export default function CollectionApprovalsPage() {
           </TableBody>
         </Table>
       </TableContainer>
+      </>
+      )}
     </>
   );
 }

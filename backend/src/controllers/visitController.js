@@ -58,7 +58,9 @@ const getVisits = asyncHandler(async (req, res) => {
     .populate("party", "name address")
     .populate("salesman", "name")
     .populate("collectionRecord", "status amount approvedAt voucherId")
-    .sort({ visitTime: -1 });
+    .sort({ visitTime: -1 })
+    .limit(500)
+    .lean();
   res.json(visits);
 });
 

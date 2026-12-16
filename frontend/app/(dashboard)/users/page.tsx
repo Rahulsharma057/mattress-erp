@@ -11,6 +11,7 @@ import DeleteIcon from "@mui/icons-material/Delete";
 import api from "@/lib/api";
 import ConfirmDialog from "@/components/ConfirmDialog";
 import { useSnackbar } from "@/components/SnackbarProvider";
+import PageLoader from "@/components/PageLoader";
 
 interface UserRow {
   _id: string; name: string; email: string; role: string; isActive: boolean; lastLogin?: string;
@@ -33,8 +34,16 @@ export default function UsersPage() {
   const [saving, setSaving] = useState(false);
   const [deleteTarget, setDeleteTarget] = useState<UserRow | null>(null);
   const [deleting, setDeleting] = useState(false);
+  const [loading, setLoading] = useState(true);
 
-  const loadData = async () => setUsers((await api.get("/users")).data);
+  const loadData = async () => {
+    setLoading(true);
+    try {
+      setUsers((await api.get("/users")).data);
+    } finally {
+      setLoading(false);
+    }
+  };
   useEffect(() => { loadData(); }, []);
 
   const openCreate = () => { setEditingId(null); setForm(emptyForm); setOpen(true); };
@@ -83,6 +92,9 @@ export default function UsersPage() {
         <Button variant="contained" onClick={openCreate}>+ New User</Button>
       </Box>
 
+      {loading && users.length === 0 ? (
+        <Paper><PageLoader label="Loading users..." /></Paper>
+      ) : (
       <TableContainer component={Paper}>
         <Table>
           <TableHead>
@@ -108,6 +120,7 @@ export default function UsersPage() {
           </TableBody>
         </Table>
       </TableContainer>
+      )}
 
       <Dialog open={open} onClose={() => setOpen(false)} fullWidth maxWidth="xs">
         <DialogTitle>{editingId ? "Edit User" : "New User"}</DialogTitle>

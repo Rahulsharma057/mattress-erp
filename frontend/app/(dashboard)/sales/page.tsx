@@ -21,6 +21,7 @@ import api from "@/lib/api";
 import { useAuthStore } from "@/store/authStore";
 import ConfirmDialog from "@/components/ConfirmDialog";
 import { useSnackbar } from "@/components/SnackbarProvider";
+import PageLoader from "@/components/PageLoader";
 
 interface Ledger {
   _id: string; name: string; creditLimit?: number; currentBalance?: number;
@@ -165,6 +166,7 @@ export default function SalesPage() {
   const [receiveForm, setReceiveForm] = useState({ amount: "", paymentMode: "cash", referenceNumber: "", narration: "", settlementLedger: "" });
   const [receiveAlloc, setReceiveAlloc] = useState<Record<string, string>>({});
   const [receiving, setReceiving] = useState(false);
+  const [receiveLoading, setReceiveLoading] = useState(false);
 
   // Payment History - every Receipt voucher allocated against a specific invoice, with a
   // printable receipt per payment (see backend getSalesBillPayments / getVoucherReceipt).
@@ -238,30 +240,36 @@ export default function SalesPage() {
     }
   };
 
+  const [loading, setLoading] = useState(true);
   const loadData = async () => {
     // allSettled, not all - these four are independent, and Promise.all would let ONE slow/
     // failing request (e.g. a transient network blip on the ledgers call) wipe out data that
     // DID load successfully, since none of the setters would run at all. That's what made
     // the Recent Bills table appear to "disappear" - a failed ledgers fetch was silently
     // discarding an otherwise-successful bills fetch in the same batch.
-    const [partyRes, allLedgerRes, itemRes, billRes] = await Promise.allSettled([
-      // Only real dealers - previously this had no entityType filter at all, so every
-      // ledger (Cash Account, Sales Account, GST ledgers...) showed up as if it were a
-      // customer you could raise a Sales Bill against.
-      api.get("/masters/ledgers", { params: { entityType: "dealer" } }),
-      api.get("/masters/ledgers"),
-      api.get("/masters/items"),
-      api.get("/sales", { params: {
-        page: billsPage + 1, limit: billsRowsPerPage,
-        search: billsSearch || undefined,
-      } }),
-    ]);
-    if (partyRes.status === "fulfilled") setParties(partyRes.value.data);
-    if (allLedgerRes.status === "fulfilled") setAllLedgers(allLedgerRes.value.data);
-    if (itemRes.status === "fulfilled") setItems(itemRes.value.data);
-    if (billRes.status === "fulfilled") {
-      setBills(billRes.value.data.bills);
-      setBillsTotal(billRes.value.data.pagination.total);
+    setLoading(true);
+    try {
+      const [partyRes, allLedgerRes, itemRes, billRes] = await Promise.allSettled([
+        // Only real dealers - previously this had no entityType filter at all, so every
+        // ledger (Cash Account, Sales Account, GST ledgers...) showed up as if it were a
+        // customer you could raise a Sales Bill against.
+        api.get("/masters/ledgers", { params: { entityType: "dealer" } }),
+        api.get("/masters/ledgers"),
+        api.get("/masters/items"),
+        api.get("/sales", { params: {
+          page: billsPage + 1, limit: billsRowsPerPage,
+          search: billsSearch || undefined,
+        } }),
+      ]);
+      if (partyRes.status === "fulfilled") setParties(partyRes.value.data);
+      if (allLedgerRes.status === "fulfilled") setAllLedgers(allLedgerRes.value.data);
+      if (itemRes.status === "fulfilled") setItems(itemRes.value.data);
+      if (billRes.status === "fulfilled") {
+        setBills(billRes.value.data.bills);
+        setBillsTotal(billRes.value.data.pagination.total);
+      }
+    } finally {
+      setLoading(false);
     }
   };
 
@@ -375,15 +383,21 @@ export default function SalesPage() {
     setReceiveTarget(bill);
     const cashLedger = settlementAccounts.find((a) => a.accountGroup?.name === "Cash");
     setReceiveForm({ amount: "", paymentMode: "cash", referenceNumber: "", narration: "", settlementLedger: cashLedger?._id || "" });
-    const res = await api.get(`/masters/ledgers/${bill.party._id}/open-invoices`);
-    setReceiveOpenInvoices(res.data);
-    // Default: allocate this invoice's own outstanding, if it still has any.
-    const thisInvoice = res.data.find((i: OpenInvoice) => i.salesBill === bill._id);
-    if (thisInvoice) {
-      setReceiveAlloc({ [bill._id]: String(thisInvoice.outstandingAmount) });
-      setReceiveForm((f) => ({ ...f, amount: String(thisInvoice.outstandingAmount) }));
-    } else {
-      setReceiveAlloc({});
+    setReceiveOpenInvoices([]);
+    setReceiveLoading(true);
+    try {
+      const res = await api.get(`/masters/ledgers/${bill.party._id}/open-invoices`);
+      setReceiveOpenInvoices(res.data);
+      // Default: allocate this invoice's own outstanding, if it still has any.
+      const thisInvoice = res.data.find((i: OpenInvoice) => i.salesBill === bill._id);
+      if (thisInvoice) {
+        setReceiveAlloc({ [bill._id]: String(thisInvoice.outstandingAmount) });
+        setReceiveForm((f) => ({ ...f, amount: String(thisInvoice.outstandingAmount) }));
+      } else {
+        setReceiveAlloc({});
+      }
+    } finally {
+      setReceiveLoading(false);
     }
   };
 
@@ -463,6 +477,9 @@ export default function SalesPage() {
             <Typography variant="body2" color="text.secondary">{billsTotal} bill{billsTotal === 1 ? "" : "s"}</Typography>
           </Box>
         </Box>
+        {loading && bills.length === 0 ? (
+          <PageLoader label="Loading sales bills..." />
+        ) : (
         <TableContainer sx={{ overflowX: "auto" }}>
           <Table size="small" sx={{ ...tableSx, minWidth: 860 }}>
             <TableHead>
@@ -529,6 +546,7 @@ export default function SalesPage() {
             </TableBody>
           </Table>
         </TableContainer>
+        )}
         <TablePagination
           component="div" count={billsTotal} page={billsPage} onPageChange={(_, p) => setBillsPage(p)}
           rowsPerPage={billsRowsPerPage} onRowsPerPageChange={(e) => { setBillsRowsPerPage(Number(e.target.value)); setBillsPage(0); }}
@@ -778,6 +796,9 @@ export default function SalesPage() {
             Allocate against invoice(s) - optional
           </Typography>
           <Paper variant="outlined" sx={cardSx}>
+            {receiveLoading ? (
+              <PageLoader label="Loading open invoices..." minHeight={120} />
+            ) : (
             <TableContainer>
               <Table size="small" sx={tableSx}>
                 <TableHead>
@@ -811,6 +832,7 @@ export default function SalesPage() {
                 </TableBody>
               </Table>
             </TableContainer>
+            )}
           </Paper>
           <Typography variant="caption" color="text.secondary" display="block" mt={1}>
             Unallocated (on-account/advance): ₹{receiveUnallocated}
@@ -830,6 +852,9 @@ export default function SalesPage() {
         <DialogHeader title={`Payment History - ${historyTarget?.billNumber ?? ""}`} onClose={() => setHistoryTarget(null)} />
         <DialogContent sx={{ pt: 2 }}>
           <Paper variant="outlined" sx={{ ...cardSx, mt: 1 }}>
+            {historyLoading && paymentHistory.length === 0 ? (
+              <PageLoader label="Loading payment history..." minHeight={160} />
+            ) : (
             <TableContainer>
               <Table size="small" sx={tableSx}>
                 <TableHead>
@@ -861,15 +886,13 @@ export default function SalesPage() {
                       </TableCell>
                     </TableRow>
                   ))}
-                  {!historyLoading && paymentHistory.length === 0 && (
+                  {paymentHistory.length === 0 && (
                     <TableRow><TableCell colSpan={6} align="center" sx={{ py: 3, color: "text.secondary" }}>No payments received against this invoice yet</TableCell></TableRow>
-                  )}
-                  {historyLoading && (
-                    <TableRow><TableCell colSpan={6} align="center" sx={{ py: 3 }}>Loading...</TableCell></TableRow>
                   )}
                 </TableBody>
               </Table>
             </TableContainer>
+            )}
           </Paper>
         </DialogContent>
         <DialogActions sx={{ px: 2, py: 1 }}>
@@ -885,7 +908,7 @@ export default function SalesPage() {
           onClose={() => setViewInvoiceTarget(null)}
         />
         <DialogContent sx={{ pt: 2 }}>
-          {invoiceLoading && <Typography variant="body2" color="text.secondary" sx={{ py: 3, textAlign: "center" }}>Loading invoice...</Typography>}
+          {invoiceLoading && <PageLoader label="Loading invoice..." minHeight={160} />}
           {!invoiceLoading && invoiceDetail && (
             <>
               <Grid container spacing={2} mb={2}>

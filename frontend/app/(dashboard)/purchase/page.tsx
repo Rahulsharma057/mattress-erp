@@ -2,6 +2,7 @@
 
 import { Fragment, useEffect, useState } from "react";
 import type { ReactNode } from "react";
+import { useRouter } from "next/navigation";
 import {
   Typography, Box, Grid, TextField, MenuItem, Button, Table, TableHead,
   TableRow, TableCell, TableBody, Paper, TableContainer, Chip, IconButton, Tooltip,
@@ -20,6 +21,7 @@ import api from "@/lib/api";
 import { useAuthStore } from "@/store/authStore";
 import ConfirmDialog from "@/components/ConfirmDialog";
 import { useSnackbar } from "@/components/SnackbarProvider";
+import PageLoader from "@/components/PageLoader";
 
 interface Ledger {
   _id: string; name: string;
@@ -32,6 +34,11 @@ interface Line {
   item: string; quantity: string; rate: string; sgst: number; cgst: number; igst: number;
   variant: string; // an existing variant id, or the sentinel "__new__" to reveal the dimension inputs below
   length: string; width: string; thickness: string; density: string;
+  maxQty?: number; // set only in "From GRN" mode - caps quantity at what's still unbilled on that GRN line
+}
+interface GRNOption {
+  _id: string; grnNumber: string; billingStatus: string;
+  items: { item: { _id: string; name: string; unit?: string }; variant: { _id: string; sizeLabel: string }; quantity: number; remainingQty?: number }[];
 }
 interface PurchaseBillRow {
   _id: string; billNumber: string; billType: string; date: string;
@@ -109,6 +116,7 @@ function DialogHeader({ title, subtitle, onClose }: { title: ReactNode; subtitle
 }
 
 export default function PurchasePage() {
+  const router = useRouter();
   const { user } = useAuthStore();
   const { showMessage } = useSnackbar();
   const [suppliers, setSuppliers] = useState<Ledger[]>([]);
@@ -128,6 +136,65 @@ export default function PurchasePage() {
   const [supplier, setSupplier] = useState("");
   const [billType, setBillType] = useState("purchase_bill");
   const [lines, setLines] = useState<Line[]>([{ ...emptyLine }]);
+
+  // Direct (today's behavior: stock + accounting together) vs From GRN (goods already
+  // received and verified via a Goods Receipt Note - see grnController.js - so this bill only
+  // posts the accounting; stock was already added at receipt time). See
+  // purchaseBillController.createPurchaseBill's `fromGRN` branch.
+  const [purchaseMode, setPurchaseMode] = useState<"direct" | "from_grn">("direct");
+  const [grnOptions, setGrnOptions] = useState<GRNOption[]>([]);
+  const [selectedGRN, setSelectedGRN] = useState("");
+
+  const loadGRNsFor = async (supplierId: string) => {
+    setSelectedGRN(""); setGrnOptions([]);
+    if (!supplierId) return;
+    const res = await api.get("/grn", { params: { supplier: supplierId } });
+    setGrnOptions((res.data as GRNOption[]).filter((g) => g.billingStatus !== "fully_billed"));
+  };
+
+  const selectGRN = async (grnId: string) => {
+    setSelectedGRN(grnId);
+    if (!grnId) { setLines([{ ...emptyLine }]); return; }
+    const res = await api.get(`/grn/${grnId}`);
+    const grnItems = (res.data.items as { item: { _id: string; name: string }; variant: { _id: string; sizeLabel: string }; quantity: number; remainingQty: number }[])
+      .filter((l) => l.remainingQty > 0);
+    setLines(grnItems.map((l) => {
+      const itemMeta = items.find((it) => it._id === l.item._id);
+      return {
+        item: l.item._id, variant: l.variant._id,
+        quantity: String(l.remainingQty), maxQty: l.remainingQty,
+        rate: "0", sgst: itemMeta?.sgst || 0, cgst: itemMeta?.cgst || 0, igst: itemMeta?.igst || 0,
+        length: "", width: "", thickness: "", density: "",
+      };
+    }));
+    // Variant dropdowns render from itemVariants[itemId] (see the table below) - preload each
+    // GRN line's item so its (already-resolved) variant can be looked up/shown there too.
+    grnItems.forEach((l) => loadVariantsFor(l.item._id));
+  };
+
+  // Arriving here from the GRN page's "Bill via Purchase" / "Continue Billing" button
+  // (?grn=<id>) should land the user straight inside the already-filled "From GRN" dialog,
+  // not back through picking the supplier and mode by hand again - that's the whole point of
+  // that button being the GRN row's next step instead of a dead end.
+  const [grnPrefillDone, setGrnPrefillDone] = useState(false);
+  const prefillFromGRN = async (grnId: string) => {
+    const res = await api.get(`/grn/${grnId}`);
+    const supplierId = res.data.supplier._id;
+    setSupplier(supplierId);
+    setPurchaseMode("from_grn");
+    await loadGRNsFor(supplierId);
+    await selectGRN(grnId);
+    setCreateOpen(true);
+    router.replace("/purchase");
+  };
+  useEffect(() => {
+    if (grnPrefillDone || items.length === 0) return;
+    setGrnPrefillDone(true);
+    const grnId = new URLSearchParams(window.location.search).get("grn");
+    if (grnId) prefillFromGRN(grnId);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [items, grnPrefillDone]);
+
   const [saving, setSaving] = useState(false);
   const [createOpen, setCreateOpen] = useState(false);
   const [cancelTarget, setCancelTarget] = useState<PurchaseBillRow | null>(null);
@@ -143,6 +210,7 @@ export default function PurchasePage() {
   const [payForm, setPayForm] = useState({ amount: "", paymentMode: "cash", referenceNumber: "", narration: "", settlementLedger: "" });
   const [payAlloc, setPayAlloc] = useState<Record<string, string>>({});
   const [paying, setPaying] = useState(false);
+  const [payLoading, setPayLoading] = useState(false);
 
   // Payment History - every Payment voucher allocated against a specific bill, with a
   // printable receipt per payment (see backend getPurchaseBillPayments / getVoucherReceipt).
@@ -176,27 +244,33 @@ export default function PurchasePage() {
     }
   };
 
+  const [loading, setLoading] = useState(true);
   const loadData = async () => {
     // allSettled, not all - these four are independent, and Promise.all would let ONE slow/
     // failing request wipe out data that DID load successfully, since none of the setters
     // would run at all (see the matching note in sales/page.tsx's loadData).
-    const [supplierRes, allLedgerRes, itemRes, billRes] = await Promise.allSettled([
-      // Only real suppliers - previously this had no entityType filter, so every ledger
-      // (Cash Account, Purchase Account, GST ledgers...) showed up as if it were a vendor.
-      api.get("/masters/ledgers", { params: { entityType: "supplier" } }),
-      api.get("/masters/ledgers"),
-      api.get("/masters/items"),
-      api.get("/purchase", { params: {
-        page: billsPage + 1, limit: billsRowsPerPage,
-        search: billsSearch || undefined,
-      } }),
-    ]);
-    if (supplierRes.status === "fulfilled") setSuppliers(supplierRes.value.data);
-    if (allLedgerRes.status === "fulfilled") setAllLedgers(allLedgerRes.value.data);
-    if (itemRes.status === "fulfilled") setItems(itemRes.value.data);
-    if (billRes.status === "fulfilled") {
-      setBills(billRes.value.data.bills);
-      setBillsTotal(billRes.value.data.pagination.total);
+    setLoading(true);
+    try {
+      const [supplierRes, allLedgerRes, itemRes, billRes] = await Promise.allSettled([
+        // Only real suppliers - previously this had no entityType filter, so every ledger
+        // (Cash Account, Purchase Account, GST ledgers...) showed up as if it were a vendor.
+        api.get("/masters/ledgers", { params: { entityType: "supplier" } }),
+        api.get("/masters/ledgers"),
+        api.get("/masters/items"),
+        api.get("/purchase", { params: {
+          page: billsPage + 1, limit: billsRowsPerPage,
+          search: billsSearch || undefined,
+        } }),
+      ]);
+      if (supplierRes.status === "fulfilled") setSuppliers(supplierRes.value.data);
+      if (allLedgerRes.status === "fulfilled") setAllLedgers(allLedgerRes.value.data);
+      if (itemRes.status === "fulfilled") setItems(itemRes.value.data);
+      if (billRes.status === "fulfilled") {
+        setBills(billRes.value.data.bills);
+        setBillsTotal(billRes.value.data.pagination.total);
+      }
+    } finally {
+      setLoading(false);
     }
   };
 
@@ -246,18 +320,29 @@ export default function PurchasePage() {
   const subTotal = lines.reduce((sum, l) => sum + (Number(l.quantity) || 0) * (Number(l.rate) || 0), 0);
   const gstTotal = Math.max(0, grandTotal - Math.round(subTotal));
 
+  const closeCreateDialog = () => {
+    setCreateOpen(false);
+    setSupplier(""); setBillType("purchase_bill"); setLines([{ ...emptyLine }]);
+    setPurchaseMode("direct"); setSelectedGRN(""); setGrnOptions([]);
+  };
+
   const handleSave = async () => {
     setConfirmSaveOpen(false);
     setSaving(true);
     try {
       await api.post("/purchase", {
         supplier, billType,
+        // Only set for "From GRN" mode (see purchaseBillController.createPurchaseBill's
+        // `fromGRN` branch) - stock for these lines was already added when the GRN itself
+        // was received, so the backend skips moving it again and only posts the accounting.
+        fromGRN: purchaseMode === "from_grn" ? selectedGRN : undefined,
         items: lines.map((l) => ({
           item: l.item, quantity: Number(l.quantity), rate: Number(l.rate),
           sgst: l.sgst, cgst: l.cgst, igst: l.igst,
           // An existing specification is sent as `variant`; a brand-new one (or "unknown for
           // now") is sent as raw dimensions instead, which the backend resolves/creates into
           // a variant itself (see services/itemVariants.getOrCreateVariant) - never both.
+          // In "From GRN" mode, `variant` is always the GRN's own resolved variant.
           variant: l.variant !== NEW_SPEC ? l.variant : undefined,
           length: l.variant === NEW_SPEC ? (l.length || undefined) : undefined,
           width: l.variant === NEW_SPEC ? (l.width || undefined) : undefined,
@@ -266,9 +351,7 @@ export default function PurchasePage() {
         })),
       });
       showMessage("Purchase bill saved", "success");
-      setSupplier(""); setBillType("purchase_bill");
-      setLines([{ ...emptyLine }]);
-      setCreateOpen(false);
+      closeCreateDialog();
       await loadData();
     } finally {
       setSaving(false);
@@ -310,14 +393,20 @@ export default function PurchasePage() {
     setPayTarget(bill);
     const cashLedger = settlementAccounts.find((a) => a.accountGroup?.name === "Cash");
     setPayForm({ amount: "", paymentMode: "cash", referenceNumber: "", narration: "", settlementLedger: cashLedger?._id || "" });
-    const res = await api.get(`/masters/ledgers/${bill.supplier._id}/open-purchase-bills`);
-    setPayOpenBills(res.data);
-    const thisBill = res.data.find((b: OpenBill) => b.purchaseBill === bill._id);
-    if (thisBill) {
-      setPayAlloc({ [bill._id]: String(thisBill.outstandingAmount) });
-      setPayForm((f) => ({ ...f, amount: String(thisBill.outstandingAmount) }));
-    } else {
-      setPayAlloc({});
+    setPayOpenBills([]);
+    setPayLoading(true);
+    try {
+      const res = await api.get(`/masters/ledgers/${bill.supplier._id}/open-purchase-bills`);
+      setPayOpenBills(res.data);
+      const thisBill = res.data.find((b: OpenBill) => b.purchaseBill === bill._id);
+      if (thisBill) {
+        setPayAlloc({ [bill._id]: String(thisBill.outstandingAmount) });
+        setPayForm((f) => ({ ...f, amount: String(thisBill.outstandingAmount) }));
+      } else {
+        setPayAlloc({});
+      }
+    } finally {
+      setPayLoading(false);
     }
   };
 
@@ -355,7 +444,8 @@ export default function PurchasePage() {
     }
   };
 
-  const canSave = supplier && lines.every((l) => l.item && l.variant && Number(l.quantity) > 0);
+  const canSave = supplier && lines.every((l) => l.item && l.variant && Number(l.quantity) > 0)
+    && (purchaseMode === "direct" || !!selectedGRN);
   const canCancel = user?.role === "super_admin" || user?.role === "admin";
 
   return (
@@ -389,6 +479,9 @@ export default function PurchasePage() {
             <Typography variant="body2" color="text.secondary">{billsTotal} bill{billsTotal === 1 ? "" : "s"}</Typography>
           </Box>
         </Box>
+        {loading && bills.length === 0 ? (
+          <PageLoader label="Loading purchase bills..." />
+        ) : (
         <TableContainer sx={{ overflowX: "auto" }}>
           <Table size="small" sx={{ ...tableSx, minWidth: 960 }}>
             <TableHead>
@@ -468,6 +561,7 @@ export default function PurchasePage() {
             </TableBody>
           </Table>
         </TableContainer>
+        )}
         <TablePagination
           component="div" count={billsTotal} page={billsPage} onPageChange={(_, p) => setBillsPage(p)}
           rowsPerPage={billsRowsPerPage} onRowsPerPageChange={(e) => { setBillsRowsPerPage(Number(e.target.value)); setBillsPage(0); }}
@@ -476,24 +570,52 @@ export default function PurchasePage() {
       </Paper>
 
       {/* ---------- New Purchase Bill dialog ---------- */}
-      <Dialog open={createOpen} onClose={() => setCreateOpen(false)} maxWidth="lg" fullWidth scroll="paper">
-        <DialogHeader title="New Purchase Bill" subtitle="Pick the supplier and add items - stock and ledger post when you save." onClose={() => setCreateOpen(false)} />
+      <Dialog open={createOpen} onClose={closeCreateDialog} maxWidth="lg" fullWidth scroll="paper">
+        <DialogHeader title="New Purchase Bill" subtitle="Pick the supplier and add items - stock and ledger post when you save." onClose={closeCreateDialog} />
         <DialogContent dividers sx={{ bgcolor: "#f6faf6", px: 2, py: 2 }}>
           {/* --- Bill details --- */}
           <Paper variant="outlined" sx={{ ...cardSx, p: 2, mb: 2, overflow: "visible" }}>
             <Typography sx={sectionLabelSx} mb={1.25}>Bill Details</Typography>
             <Grid container spacing={1.5}>
-              <Grid item xs={12} sm={6}>
-                <TextField select fullWidth size="small" label="Supplier" value={supplier} onChange={(e) => setSupplier(e.target.value)}>
+              <Grid item xs={12} sm={4}>
+                <TextField select fullWidth size="small" label="Supplier" value={supplier}
+                  onChange={(e) => { setSupplier(e.target.value); loadGRNsFor(e.target.value); }}>
                   {suppliers.map((s) => <MenuItem key={s._id} value={s._id}>{s.name}</MenuItem>)}
                 </TextField>
               </Grid>
-              <Grid item xs={12} sm={6}>
-                <TextField select fullWidth size="small" label="Bill Type" value={billType} onChange={(e) => setBillType(e.target.value)}>
+              <Grid item xs={12} sm={4}>
+                <TextField select fullWidth size="small" label="Bill Type" value={billType}
+                  disabled={purchaseMode === "from_grn"}
+                  onChange={(e) => setBillType(e.target.value)}>
                   <MenuItem value="purchase_bill">Purchase Bill</MenuItem>
                   <MenuItem value="purchase_order">Purchase Order (Draft)</MenuItem>
                 </TextField>
               </Grid>
+              <Grid item xs={12} sm={4}>
+                <TextField select fullWidth size="small" label="Goods Receipt" value={purchaseMode}
+                  onChange={(e) => {
+                    const mode = e.target.value as "direct" | "from_grn";
+                    setPurchaseMode(mode);
+                    setSelectedGRN(""); setLines([{ ...emptyLine }]);
+                    if (mode === "direct") setBillType("purchase_bill");
+                  }}>
+                  <MenuItem value="direct">Direct (bill now, stock now)</MenuItem>
+                  <MenuItem value="from_grn">From GRN (goods already received)</MenuItem>
+                </TextField>
+              </Grid>
+              {purchaseMode === "from_grn" && (
+                <Grid item xs={12}>
+                  <TextField select fullWidth size="small" label="Goods Receipt Note" value={selectedGRN}
+                    disabled={!supplier} helperText={!supplier ? "Select a supplier first" : (grnOptions.length === 0 ? "No unbilled GRNs for this supplier" : " ")}
+                    onChange={(e) => selectGRN(e.target.value)}>
+                    {grnOptions.map((g) => (
+                      <MenuItem key={g._id} value={g._id}>
+                        {g.grnNumber} {g.billingStatus === "partially_billed" ? "(partially billed)" : ""}
+                      </MenuItem>
+                    ))}
+                  </TextField>
+                </Grid>
+              )}
             </Grid>
           </Paper>
 
@@ -501,7 +623,9 @@ export default function PurchasePage() {
           <Paper variant="outlined" sx={cardSx}>
             <Box sx={{ px: 2, py: 1, display: "flex", alignItems: "center", justifyContent: "space-between", borderBottom: 1, borderColor: T.rowBorder }}>
               <Typography sx={sectionLabelSx}>Items ({lines.length})</Typography>
-              <Button size="small" color="success" startIcon={<AddIcon />} onClick={addLine}>Add line</Button>
+              {purchaseMode === "direct" && (
+                <Button size="small" color="success" startIcon={<AddIcon />} onClick={addLine}>Add line</Button>
+              )}
             </Box>
             <TableContainer sx={{ overflowX: "auto" }}>
               <Table size="small" sx={{
@@ -531,14 +655,14 @@ export default function PurchasePage() {
                         <TableRow sx={line.variant === NEW_SPEC ? { "& .MuiTableCell-root": { borderBottom: 0 } } : undefined}>
                           <TableCell align="center" sx={{ pt: 1.5, color: "text.secondary", fontWeight: 600 }}>{idx + 1}</TableCell>
                           <TableCell>
-                            <TextField select fullWidth size="small" value={line.item}
+                            <TextField select fullWidth size="small" value={line.item} disabled={purchaseMode === "from_grn"}
                               SelectProps={{ displayEmpty: true, renderValue: (v) => { const it = items.find((i) => i._id === v); return it ? `${it.name} (${it.unit})` : <span style={{ color: "#9aa5a0" }}>Select item</span>; } }}
                               onChange={(e) => handleItemSelect(idx, e.target.value)}>
                               {items.map((it) => <MenuItem key={it._id} value={it._id}>{it.name} ({it.unit})</MenuItem>)}
                             </TextField>
                           </TableCell>
                           <TableCell>
-                            <TextField select fullWidth size="small" value={line.variant} disabled={!line.item}
+                            <TextField select fullWidth size="small" value={line.variant} disabled={!line.item || purchaseMode === "from_grn"}
                               SelectProps={{
                                 displayEmpty: true,
                                 renderValue: (v) => {
@@ -551,7 +675,7 @@ export default function PurchasePage() {
                               {variantOptions.map((v) => (
                                 <MenuItem key={v._id} value={v._id}>{v.sizeLabel} (Stock: {v.availableQty})</MenuItem>
                               ))}
-                              <MenuItem value={NEW_SPEC}>+ New / Unknown Specification</MenuItem>
+                              {purchaseMode === "direct" && <MenuItem value={NEW_SPEC}>+ New / Unknown Specification</MenuItem>}
                             </TextField>
                             {selectedVariant && (
                               <Typography variant="caption" display="block" mt={0.25} color="text.secondary">
@@ -561,7 +685,13 @@ export default function PurchasePage() {
                           </TableCell>
                           <TableCell>
                             <TextField fullWidth size="small" type="number" value={line.quantity}
-                              inputProps={{ min: 0 }} onChange={(e) => updateLine(idx, { quantity: e.target.value })} />
+                              inputProps={{ min: 0, max: line.maxQty }}
+                              helperText={line.maxQty !== undefined ? `Max ${line.maxQty}` : " "}
+                              onChange={(e) => {
+                                const raw = e.target.value;
+                                const capped = line.maxQty !== undefined && Number(raw) > line.maxQty ? String(line.maxQty) : raw;
+                                updateLine(idx, { quantity: capped });
+                              }} />
                           </TableCell>
                           <TableCell>
                             <TextField fullWidth size="small" type="number" value={line.rate}
@@ -574,13 +704,15 @@ export default function PurchasePage() {
                             <Typography fontWeight={700} sx={{ color: T.ink }}>₹{lineAmount(line).toLocaleString("en-IN")}</Typography>
                           </TableCell>
                           <TableCell align="center" sx={{ pt: 0.75 }}>
-                            <Tooltip title={lines.length === 1 ? "Kam se kam ek line chahiye" : "Remove line"}>
-                              <span>
-                                <IconButton size="small" color="error" aria-label="remove line" onClick={() => removeLine(idx)} disabled={lines.length === 1}>
-                                  <DeleteOutlineIcon fontSize="small" />
-                                </IconButton>
-                              </span>
-                            </Tooltip>
+                            {purchaseMode === "direct" && (
+                              <Tooltip title={lines.length === 1 ? "Kam se kam ek line chahiye" : "Remove line"}>
+                                <span>
+                                  <IconButton size="small" color="error" aria-label="remove line" onClick={() => removeLine(idx)} disabled={lines.length === 1}>
+                                    <DeleteOutlineIcon fontSize="small" />
+                                  </IconButton>
+                                </span>
+                              </Tooltip>
+                            )}
                           </TableCell>
                         </TableRow>
 
@@ -636,7 +768,7 @@ export default function PurchasePage() {
             <Typography variant="body2" color="text.secondary">GST ₹{gstTotal.toLocaleString("en-IN")}</Typography>
             <Typography variant="h6" fontWeight={700} sx={{ color: T.greenDark }}>Total ₹{grandTotal.toLocaleString("en-IN")}</Typography>
           </Box>
-          <Button size="small" color="inherit" onClick={() => setCreateOpen(false)}>Cancel</Button>
+          <Button size="small" color="inherit" onClick={closeCreateDialog}>Cancel</Button>
           <Button variant="contained" color="success" disableElevation disabled={saving || !canSave} onClick={() => setConfirmSaveOpen(true)} sx={{ px: 3 }}>
             {saving ? "Saving..." : "Save Bill"}
           </Button>
@@ -710,6 +842,9 @@ export default function PurchasePage() {
 
           <Typography sx={sectionLabelSx} mb={0.75}>Allocate against bill(s) - optional</Typography>
           <Paper variant="outlined" sx={cardSx}>
+            {payLoading ? (
+              <PageLoader label="Loading open bills..." minHeight={120} />
+            ) : (
             <TableContainer>
               <Table size="small" sx={tableSx}>
                 <TableHead>
@@ -743,6 +878,7 @@ export default function PurchasePage() {
                 </TableBody>
               </Table>
             </TableContainer>
+            )}
           </Paper>
           <Typography variant="caption" color="text.secondary" display="block" mt={1}>
             Unallocated (on-account/advance): ₹{payUnallocated}
@@ -762,6 +898,9 @@ export default function PurchasePage() {
         <DialogHeader title={`Payment History - ${historyTarget?.billNumber ?? ""}`} onClose={() => setHistoryTarget(null)} />
         <DialogContent sx={{ pt: 2 }}>
           <Paper variant="outlined" sx={{ ...cardSx, mt: 1 }}>
+            {historyLoading && paymentHistory.length === 0 ? (
+              <PageLoader label="Loading payment history..." minHeight={160} />
+            ) : (
             <TableContainer>
               <Table size="small" sx={tableSx}>
                 <TableHead>
@@ -793,15 +932,13 @@ export default function PurchasePage() {
                       </TableCell>
                     </TableRow>
                   ))}
-                  {!historyLoading && paymentHistory.length === 0 && (
+                  {paymentHistory.length === 0 && (
                     <TableRow><TableCell colSpan={6} align="center" sx={{ py: 3, color: "text.secondary" }}>No payments made against this bill yet</TableCell></TableRow>
-                  )}
-                  {historyLoading && (
-                    <TableRow><TableCell colSpan={6} align="center" sx={{ py: 3 }}>Loading...</TableCell></TableRow>
                   )}
                 </TableBody>
               </Table>
             </TableContainer>
+            )}
           </Paper>
         </DialogContent>
         <DialogActions sx={{ px: 2, py: 1 }}>

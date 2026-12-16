@@ -23,4 +23,9 @@ const visitSchema = new mongoose.Schema(
   { timestamps: true }
 );
 
+// getVisits' two filtered+sorted views (own-salesman, or a specific dealer's visit history -
+// the latter also used by getDealerHistory) - both unindexed collection scans before this.
+visitSchema.index({ salesman: 1, visitTime: -1 });
+visitSchema.index({ party: 1, visitTime: -1 });
+
 module.exports = mongoose.model("Visit", visitSchema);

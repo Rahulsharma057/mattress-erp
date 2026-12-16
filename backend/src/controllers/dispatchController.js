@@ -6,25 +6,40 @@ const Voucher = require("../models/Voucher");
 const generateBillNumber = require("../utils/generateBillNumber");
 const paginate = require("../utils/paginate");
 const { resolveBillTo } = require("../utils/billToSnapshot");
-const { generateDispatchInvoicePDF } = require("../services/pdfGenerator");
+const { generateDispatchInvoicePDF, generateGatePassPDF } = require("../services/pdfGenerator");
 const { computeRemainingLines } = require("../utils/dispatchQuantities");
 const { computePaymentReceivedInfo } = require("../utils/paymentReceivedInfo");
 const { getOrCreateSettings } = require("./companySettingsController");
 
-// "Payment Received In" - see utils/paymentReceivedInfo for the actual computation and why
-// `counterLedger` is the right field. Only `voucherType: "receipt"` vouchers whose
-// `allocations` include THIS bill are ever fetched, so a receipt for a different bill can
-// never leak in, and a cancelled/reversed receipt (hard-deleted, see voucherController.
-// deleteVoucher) can never appear here either - nothing further to filter.
-const resolvePaymentReceivedInfo = async (billId) => {
+// "Payment Received In" - amountPaid still comes from the real posted Receipt vouchers (see
+// utils/paymentReceivedInfo), so that figure stays accurate. The printed bank-details BLOCK,
+// however, is always this company's own fixed account from Company Settings - see
+// models/CompanySettings.js's note on why - never the real receiving ledger's own bank
+// fields, even though those are what `computePaymentReceivedInfo` resolves internally.
+const resolvePaymentReceivedInfo = async (billId, company) => {
   const vouchers = await Voucher.find({ voucherType: "receipt", "allocations.salesBill": billId })
     .populate({
       path: "counterLedger",
       select: "name accountGroup bankName bankAccountHolderName bankAccountNumber bankIfscCode",
       populate: { path: "accountGroup", select: "name" },
     });
-  return computePaymentReceivedInfo(billId, vouchers);
+  const { amountPaid } = computePaymentReceivedInfo(billId, vouchers);
+  return { amountPaid, accounts: [buildCompanyBankAccount(company)] };
 };
+
+// The one fixed "pay us here" account every invoice shows, built from Company Settings -
+// see models/CompanySettings.js's note. `isBankAccount: true` so pdfGenerator's
+// describeAccount flags it ("bank details not on file") if the admin hasn't filled any bank
+// fields in yet, rather than silently showing just a name.
+const buildCompanyBankAccount = (company) => ({
+  name: company?.name || "Company Account",
+  isBankAccount: true,
+  bankName: company?.bankName || undefined,
+  bankAccountHolderName: company?.bankAccountHolderName || undefined,
+  bankAccountNumber: company?.bankAccountNumber || undefined,
+  bankIfscCode: company?.bankIfscCode || undefined,
+  bankBranch: company?.bankBranch || undefined,
+});
 
 // Builds this dispatch's own Ship To snapshot - copied from the dealer's CURRENT Ledger
 // details when sameAsBillTo (default), or from the caller's own fields when the shipping
@@ -222,12 +237,65 @@ const getDispatchInvoice = asyncHandler(async (req, res) => {
   const copyLabelMap = { original: "Original for Buyer", duplicate: "Duplicate for Transporter", triplicate: "Triplicate for Assessee" };
   const copyLabel = copyLabelMap[req.query.copy] || copyLabelMap.original;
   const company = await getOrCreateSettings();
-  const paymentInfo = await resolvePaymentReceivedInfo(bill._id);
+  const paymentInfo = await resolvePaymentReceivedInfo(bill._id, company);
 
   const pdfBuffer = await generateDispatchInvoicePDF(bill, dispatch, { billTo: resolveBillTo(bill), copyLabel, company, paymentInfo });
   res.setHeader("Content-Type", "application/pdf");
   res.setHeader("Content-Disposition", `inline; filename="${bill.billNumber}-${dispatch.dispatchNumber}.pdf"`);
   res.send(pdfBuffer);
+});
+
+// @desc Download/print the Gate Pass for one dispatch - works whether it has been published
+//       yet or not (a draft is watermarked "DRAFT" on the PDF itself, see
+//       services/pdfGenerator.generateGatePassPDF), so it can be previewed/reprinted freely
+//       before finalizing. Read-only: never creates/modifies the dispatch or assigns a
+//       gate pass number - that only happens in publishGatePass below.
+// @route GET /api/dispatch/:id/gatepass
+const getGatePassPDF = asyncHandler(async (req, res) => {
+  const dispatch = await Dispatch.findById(req.params.id)
+    .populate("party", "name")
+    .populate("packingList.item", "name unit")
+    .populate("packingList.variant", "sizeLabel isUnspecified");
+  if (!dispatch) {
+    res.status(404);
+    throw new Error("Dispatch not found");
+  }
+
+  const bill = await SalesBill.findById(dispatch.salesBill).select("billNumber party").populate("party", "name");
+  const company = await getOrCreateSettings();
+
+  const pdfBuffer = await generateGatePassPDF(dispatch, bill, company);
+  res.setHeader("Content-Type", "application/pdf");
+  res.setHeader("Content-Disposition", `inline; filename="gatepass-${dispatch.dispatchNumber}.pdf"`);
+  res.send(pdfBuffer);
+});
+
+// @desc Finalize the Gate Pass for one dispatch - assigns it a permanent sequential number
+//       (see generateBillNumber) and records who/when. One-way and one-time: a gate pass
+//       already published cannot be re-published (prevents accidentally reassigning a new
+//       number to something security may have already acted on) - to correct a mistake after
+//       publishing, fix the dispatch's transport/vehicle details via updateDispatchDetails
+//       and simply re-download/re-print the (already-published) Gate Pass, which reflects the
+//       live dispatch data every time, not a frozen snapshot.
+// @route PUT /api/dispatch/:id/gatepass/publish
+const publishGatePass = asyncHandler(async (req, res) => {
+  const dispatch = await Dispatch.findById(req.params.id);
+  if (!dispatch) {
+    res.status(404);
+    throw new Error("Dispatch not found");
+  }
+  if (dispatch.gatePassStatus === "published") {
+    res.status(400);
+    throw new Error("This gate pass has already been published");
+  }
+
+  dispatch.gatePassNumber = await generateBillNumber(Dispatch, "GP", "gatePassNumber");
+  dispatch.gatePassStatus = "published";
+  dispatch.gatePassPublishedBy = req.user._id;
+  dispatch.gatePassPublishedAt = new Date();
+  await dispatch.save();
+
+  res.json(dispatch);
 });
 
 // @desc List Dispatches. No `page` param keeps the old plain-array shape (existing callers
@@ -255,7 +323,8 @@ const getDispatches = asyncHandler(async (req, res) => {
     .populate("salesBill", "billNumber")
     .populate("packingList.item", "name unit")
     .populate("packingList.variant", "sizeLabel")
-    .sort({ dispatchDate: -1 });
+    .sort({ dispatchDate: -1 })
+    .lean();
 
   if (!req.query.page) {
     const dispatches = await query.limit(500);
@@ -283,4 +352,7 @@ const updateDispatchStatus = asyncHandler(async (req, res) => {
   res.json(dispatch);
 });
 
-module.exports = { getDispatchableBills, createDispatch, getDispatches, updateDispatchStatus, updateDispatchDetails, getDispatchInvoice };
+module.exports = {
+  getDispatchableBills, createDispatch, getDispatches, updateDispatchStatus, updateDispatchDetails, getDispatchInvoice,
+  getGatePassPDF, publishGatePass,
+};

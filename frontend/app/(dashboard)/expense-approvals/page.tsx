@@ -7,6 +7,7 @@ import {
 } from "@mui/material";
 import api from "@/lib/api";
 import { useAuthStore } from "@/store/authStore";
+import PageLoader from "@/components/PageLoader";
 
 interface Claim {
   _id: string;
@@ -28,8 +29,16 @@ export default function ExpenseApprovalsPage() {
   const { user } = useAuthStore();
   const [claims, setClaims] = useState<Claim[]>([]);
   const [busyId, setBusyId] = useState<string | null>(null);
+  const [loading, setLoading] = useState(true);
 
-  const loadData = async () => setClaims((await api.get("/salesman/expense-claims")).data);
+  const loadData = async () => {
+    setLoading(true);
+    try {
+      setClaims((await api.get("/salesman/expense-claims")).data);
+    } finally {
+      setLoading(false);
+    }
+  };
   useEffect(() => { loadData(); }, []);
 
   const act = async (id: string, status: "approved" | "rejected") => {
@@ -60,6 +69,9 @@ export default function ExpenseApprovalsPage() {
         approval auto-posts a Payment voucher against Cash Account.
       </Typography>
 
+      {loading && claims.length === 0 ? (
+        <Paper><PageLoader label="Loading expense claims..." /></Paper>
+      ) : (
       <TableContainer component={Paper}>
         <Table>
           <TableHead>
@@ -112,6 +124,7 @@ export default function ExpenseApprovalsPage() {
           </TableBody>
         </Table>
       </TableContainer>
+      )}
     </>
   );
 }

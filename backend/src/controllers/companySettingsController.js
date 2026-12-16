@@ -27,6 +27,7 @@ const getCompanySettings = asyncHandler(async (req, res) => {
 // @route PUT /api/settings/company
 const EDITABLE_FIELDS = [
   "name", "addressLine1", "addressLine2", "gstin", "phone", "email", "website",
+  "bankName", "bankAccountHolderName", "bankAccountNumber", "bankIfscCode", "bankBranch",
   "termsAndConditions",
 ];
 const updateCompanySettings = asyncHandler(async (req, res) => {

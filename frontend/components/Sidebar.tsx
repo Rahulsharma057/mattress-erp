@@ -18,6 +18,8 @@ import AccountBalanceIcon from "@mui/icons-material/AccountBalance";
 import StorefrontIcon from "@mui/icons-material/Storefront";
 import CardGiftcardIcon from "@mui/icons-material/CardGiftcard";
 import FactCheckIcon from "@mui/icons-material/FactCheck";
+import ReceiptLongIcon from "@mui/icons-material/ReceiptLong";
+import FenceIcon from "@mui/icons-material/Fence";
 import PaymentsIcon from "@mui/icons-material/Payments";
 import BarChartIcon from "@mui/icons-material/BarChart";
 import AdminPanelSettingsIcon from "@mui/icons-material/AdminPanelSettings";
@@ -45,6 +47,8 @@ const ICONS: Record<string, React.ReactElement> = {
   storefront: <StorefrontIcon fontSize="small" />,
   cardGiftcard: <CardGiftcardIcon fontSize="small" />,
   factCheck: <FactCheckIcon fontSize="small" />,
+  receiptLong: <ReceiptLongIcon fontSize="small" />,
+  fence: <FenceIcon fontSize="small" />,
   payments: <PaymentsIcon fontSize="small" />,
   barChart: <BarChartIcon fontSize="small" />,
   adminPanel: <AdminPanelSettingsIcon fontSize="small" />,

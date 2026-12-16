@@ -1,5 +1,8 @@
 const asyncHandler = require("express-async-handler");
 const Attendance = require("../models/Attendance");
+const { resolveEmployeeFilter } = require("../utils/ownershipScope");
+
+const ATTENDANCE_PRIVILEGED_ROLES = ["super_admin", "admin", "floor_manager"];
 
 // @desc Mark/create daily attendance entry
 const markAttendance = asyncHandler(async (req, res) => {
@@ -14,23 +17,43 @@ const markAttendance = asyncHandler(async (req, res) => {
   res.status(201).json(entry);
 });
 
-// @desc Get attendance log, filterable by employee/date range
+// @desc Get attendance log, filterable by employee/date range. A non-privileged caller
+//       (employee/salesman) can only ever get their OWN attendance - the employee filter is
+//       derived from their own linked Employee profile (req.user.employee), never trusted
+//       from the query string, so passing someone else's id here cannot leak their records.
 const getAttendance = asyncHandler(async (req, res) => {
-  const filter = {};
-  if (req.query.employee) filter.employee = req.query.employee;
+  const employeeFilter = resolveEmployeeFilter({
+    role: req.user.role,
+    privilegedRoles: ATTENDANCE_PRIVILEGED_ROLES,
+    ownEmployeeId: req.user.employee,
+    requestedEmployeeId: req.query.employee,
+  });
+  if (employeeFilter === null) return res.json([]); // self-scoped caller with no Employee profile linked
+
+  const filter = { ...employeeFilter };
   if (req.query.from || req.query.to) {
     filter.date = {};
     if (req.query.from) filter.date.$gte = new Date(req.query.from);
     if (req.query.to) filter.date.$lte = new Date(req.query.to);
   }
 
-  const logs = await Attendance.find(filter).populate("employee", "name shortName").sort({ date: -1 });
+  const logs = await Attendance.find(filter).populate("employee", "name shortName").sort({ date: -1 }).limit(500).lean();
   res.json(logs);
 });
 
-// @desc Attendance summary per employee for a given month/year (for salary computation)
+// @desc Attendance summary per employee for a given month/year (for salary computation).
+//       Same ownership rule as getAttendance - a self-scoped caller always gets their own
+//       summary regardless of any ?employee= they pass.
 const getAttendanceSummary = asyncHandler(async (req, res) => {
-  const { employee, month, year } = req.query;
+  const { month, year } = req.query;
+  const employeeFilter = resolveEmployeeFilter({
+    role: req.user.role,
+    privilegedRoles: ATTENDANCE_PRIVILEGED_ROLES,
+    ownEmployeeId: req.user.employee,
+    requestedEmployeeId: req.query.employee,
+  });
+  const employee = employeeFilter ? employeeFilter.employee : null;
+
   if (!employee || !month || !year) {
     res.status(400);
     throw new Error("employee, month and year are required");

@@ -10,6 +10,7 @@ import AddIcon from "@mui/icons-material/Add";
 import DeleteIcon from "@mui/icons-material/Delete";
 import api from "@/lib/api";
 import { useAuthStore } from "@/store/authStore";
+import PageLoader from "@/components/PageLoader";
 
 const ISSUING_ROLES = ["super_admin", "admin", "floor_manager", "dispatch_manager"];
 
@@ -66,6 +67,7 @@ export default function SampleDistributionPage() {
   const [movements, setMovements] = useState<Movement[]>([]);
   const [custody, setCustody] = useState<CustodyRow[]>([]);
   const [saving, setSaving] = useState(false);
+  const [listLoading, setListLoading] = useState(true);
 
   const loadVariantsFor = async (itemId: string) => {
     if (!itemId || itemVariants[itemId]) return;
@@ -93,9 +95,13 @@ export default function SampleDistributionPage() {
 
   useEffect(() => { loadStaticData(); }, []);
   useEffect(() => {
-    if (tabKey === "pending") loadMovements({ type: "issue", acknowledged: "false" });
-    else if (tabKey === "history") loadMovements();
-    else if (tabKey === "custody") loadCustody();
+    let fetcher: (() => Promise<void>) | null = null;
+    if (tabKey === "pending") fetcher = () => loadMovements({ type: "issue", acknowledged: "false" });
+    else if (tabKey === "history") fetcher = () => loadMovements();
+    else if (tabKey === "custody") fetcher = loadCustody;
+    if (!fetcher) return;
+    setListLoading(true);
+    fetcher().finally(() => setListLoading(false));
   }, [tabKey]);
 
   // --- Issue form ---
@@ -283,7 +289,9 @@ export default function SampleDistributionPage() {
         </Paper>
       )}
 
-      {tabKey === "pending" && (
+      {tabKey === "pending" && (listLoading && movements.length === 0 ? (
+        <Paper><PageLoader label="Loading pending handovers..." /></Paper>
+      ) : (
         <TableContainer component={Paper}>
           <Table>
             <TableHead>
@@ -317,9 +325,11 @@ export default function SampleDistributionPage() {
             </TableBody>
           </Table>
         </TableContainer>
-      )}
+      ))}
 
-      {tabKey === "custody" && (
+      {tabKey === "custody" && (listLoading && custody.length === 0 ? (
+        <Paper><PageLoader label="Loading custody balances..." /></Paper>
+      ) : (
         <TableContainer component={Paper}>
           <Table>
             <TableHead>
@@ -341,7 +351,7 @@ export default function SampleDistributionPage() {
             </TableBody>
           </Table>
         </TableContainer>
-      )}
+      ))}
 
       {tabKey === "return" && (
         <Paper sx={{ p: 3 }}>
@@ -409,7 +419,9 @@ export default function SampleDistributionPage() {
         </Paper>
       )}
 
-      {tabKey === "history" && (
+      {tabKey === "history" && (listLoading && movements.length === 0 ? (
+        <Paper><PageLoader label="Loading movement history..." /></Paper>
+      ) : (
         <TableContainer component={Paper}>
           <Table size="small">
             <TableHead>
@@ -447,7 +459,7 @@ export default function SampleDistributionPage() {
             </TableBody>
           </Table>
         </TableContainer>
-      )}
+      ))}
     </>
   );
 }

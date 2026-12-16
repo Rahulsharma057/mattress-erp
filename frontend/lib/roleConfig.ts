@@ -25,10 +25,16 @@ export const NAV_ITEMS: NavItem[] = [
  */
   { label: "Work Orders", href: "/production", roles: ["super_admin", "admin", "floor_manager"], icon: "factory", group: "Production" },
 
+  // Ordered by real-world step sequence, not alphabetically - Sales cycle (bill -> dispatch ->
+  // gate pass -> invoice) first, then Purchase cycle (goods received -> billed), then the
+  // cross-cutting ledgers (Stock, Vouchers) that both cycles feed into.
   { label: "Sales", href: "/sales", roles: ["super_admin", "admin", "salesman", "dealer"], icon: "sell", group: "Transactions" },
+  { label: "Dispatch", href: "/dispatch", roles: ["super_admin", "admin", "dispatch_manager"], icon: "localShipping", group: "Transactions" },
+  { label: "Gate Pass", href: "/gatepass", roles: ["super_admin", "admin", "dispatch_manager"], icon: "fence", group: "Transactions" },
+  { label: "Invoices", href: "/invoices", roles: ["super_admin", "admin", "salesman", "dealer", "accountant"], icon: "receiptLong", group: "Transactions" },
+  { label: "GRN (Goods Receipt)", href: "/grn", roles: ["super_admin", "admin", "floor_manager"], icon: "factCheck", group: "Transactions" },
   { label: "Purchase", href: "/purchase", roles: ["super_admin", "admin"], icon: "shoppingCart", group: "Transactions" },
   { label: "Stock", href: "/stock", roles: ["super_admin", "admin", "floor_manager"], icon: "inventory", group: "Transactions" },
-  { label: "Dispatch", href: "/dispatch", roles: ["super_admin", "admin", "dispatch_manager"], icon: "localShipping", group: "Transactions" },
   { label: "Vouchers", href: "/accounts", roles: ["super_admin", "admin", "accountant"], icon: "accountBalance", group: "Transactions" },
 
   { label: "Salesman App", href: "/salesman", roles: ["super_admin", "admin", "salesman"], icon: "storefront", group: "Field Sales" },

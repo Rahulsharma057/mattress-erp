@@ -6,6 +6,7 @@ import {
   TableRow, TableCell, TableBody, Paper, TableContainer, Chip,
 } from "@mui/material";
 import api from "@/lib/api";
+import PageLoader from "@/components/PageLoader";
 
 interface Employee { _id: string; name: string; }
 interface AttendanceLog {
@@ -23,14 +24,20 @@ export default function AttendancePage() {
   const [logs, setLogs] = useState<AttendanceLog[]>([]);
   const [form, setForm] = useState({ employee: "", date: todayStr(), status: "present", overtimeHours: 0 });
   const [saving, setSaving] = useState(false);
+  const [loading, setLoading] = useState(true);
 
   const loadData = async () => {
-    const [empRes, logRes] = await Promise.all([
-      api.get("/employees"),
-      api.get("/attendance", { params: { from: todayStr(), to: todayStr() } }),
-    ]);
-    setEmployees(empRes.data);
-    setLogs(logRes.data);
+    setLoading(true);
+    try {
+      const [empRes, logRes] = await Promise.all([
+        api.get("/employees"),
+        api.get("/attendance", { params: { from: todayStr(), to: todayStr() } }),
+      ]);
+      setEmployees(empRes.data);
+      setLogs(logRes.data);
+    } finally {
+      setLoading(false);
+    }
   };
 
   useEffect(() => { loadData(); }, []);
@@ -84,29 +91,33 @@ export default function AttendancePage() {
       </Paper>
 
       <Typography variant="subtitle1" fontWeight={600} mb={1}>Today's Log</Typography>
-      <TableContainer component={Paper}>
-        <Table>
-          <TableHead>
-            <TableRow>
-              <TableCell>Employee</TableCell>
-              <TableCell>Status</TableCell>
-              <TableCell align="right">Overtime (hrs)</TableCell>
-            </TableRow>
-          </TableHead>
-          <TableBody>
-            {logs.map((l) => (
-              <TableRow key={l._id} hover>
-                <TableCell>{l.employee?.name}</TableCell>
-                <TableCell><Chip size="small" color={statusColor[l.status]} label={l.status} /></TableCell>
-                <TableCell align="right">{l.overtimeHours || 0}</TableCell>
+      {loading && logs.length === 0 ? (
+        <Paper><PageLoader label="Loading attendance..." /></Paper>
+      ) : (
+        <TableContainer component={Paper}>
+          <Table>
+            <TableHead>
+              <TableRow>
+                <TableCell>Employee</TableCell>
+                <TableCell>Status</TableCell>
+                <TableCell align="right">Overtime (hrs)</TableCell>
               </TableRow>
-            ))}
-            {logs.length === 0 && (
-              <TableRow><TableCell colSpan={3} align="center">No entries marked today yet</TableCell></TableRow>
-            )}
-          </TableBody>
-        </Table>
-      </TableContainer>
+            </TableHead>
+            <TableBody>
+              {logs.map((l) => (
+                <TableRow key={l._id} hover>
+                  <TableCell>{l.employee?.name}</TableCell>
+                  <TableCell><Chip size="small" color={statusColor[l.status]} label={l.status} /></TableCell>
+                  <TableCell align="right">{l.overtimeHours || 0}</TableCell>
+                </TableRow>
+              ))}
+              {logs.length === 0 && (
+                <TableRow><TableCell colSpan={3} align="center">No entries marked today yet</TableCell></TableRow>
+              )}
+            </TableBody>
+          </Table>
+        </TableContainer>
+      )}
 
       <Typography variant="body2" color="text.secondary" mt={3}>
         Monthly summary (for salary generation) is available at <code>GET /api/attendance/summary</code> -

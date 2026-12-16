@@ -6,6 +6,7 @@ import {
   TableBody, TableContainer, Grid, Chip,
 } from "@mui/material";
 import api from "@/lib/api";
+import PageLoader from "@/components/PageLoader";
 
 interface Gstr1Row { _id: string; taxableValue: number; totalAmount: number; sgstRate: number; cgstRate: number; igstRate: number; }
 interface FinancialStatement {
@@ -46,16 +47,19 @@ export default function ReportsPage() {
   const [trialBalance, setTrialBalance] = useState<TrialBalance | null>(null);
   const [partyBalances, setPartyBalances] = useState<PartyBalances | null>(null);
   const [cashFlow, setCashFlow] = useState<CashFlow | null>(null);
+  const [loading, setLoading] = useState(true);
 
   useEffect(() => {
-    api.get("/reports/gstr1").then((res) => setGstr1(res.data)).catch(() => {});
-    api.get("/reports/financial-statement").then((res) => setFinancial(res.data)).catch(() => {});
-    api.get("/reports/purchase-dashboard").then((res) => setPurchaseDash(res.data)).catch(() => {});
-    api.get("/reports/stock").then((res) => setStock(res.data)).catch(() => {});
-    api.get("/reports/day-book").then((res) => setDayBook(res.data)).catch(() => {});
-    api.get("/reports/trial-balance").then((res) => setTrialBalance(res.data)).catch(() => {});
-    api.get("/reports/party-balances").then((res) => setPartyBalances(res.data)).catch(() => {});
-    api.get("/reports/cash-flow").then((res) => setCashFlow(res.data)).catch(() => {});
+    Promise.allSettled([
+      api.get("/reports/gstr1").then((res) => setGstr1(res.data)),
+      api.get("/reports/financial-statement").then((res) => setFinancial(res.data)),
+      api.get("/reports/purchase-dashboard").then((res) => setPurchaseDash(res.data)),
+      api.get("/reports/stock").then((res) => setStock(res.data)),
+      api.get("/reports/day-book").then((res) => setDayBook(res.data)),
+      api.get("/reports/trial-balance").then((res) => setTrialBalance(res.data)),
+      api.get("/reports/party-balances").then((res) => setPartyBalances(res.data)),
+      api.get("/reports/cash-flow").then((res) => setCashFlow(res.data)),
+    ]).finally(() => setLoading(false));
   }, []);
 
   return (
@@ -73,7 +77,7 @@ export default function ReportsPage() {
         <Tab label="Cash Flow" />
       </Tabs>
 
-      {tab === 0 && (
+      {tab === 0 && (loading && gstr1.length === 0 ? <PageLoader label="Loading GSTR-1..." /> : (
         <TableContainer component={Paper}>
           <Table>
             <TableHead>
@@ -101,9 +105,9 @@ export default function ReportsPage() {
             </TableBody>
           </Table>
         </TableContainer>
-      )}
+      ))}
 
-      {tab === 1 && financial && (
+      {tab === 1 && (loading ? <PageLoader label="Loading financial statement..." /> : financial && (
         <Grid container spacing={3}>
           <Grid item xs={12} md={6}>
             <Paper sx={{ p: 3 }}>
@@ -122,9 +126,9 @@ export default function ReportsPage() {
             </Paper>
           </Grid>
         </Grid>
-      )}
+      ))}
 
-      {tab === 2 && purchaseDash && (
+      {tab === 2 && (loading ? <PageLoader label="Loading purchase dashboard..." /> : purchaseDash && (
         <Grid container spacing={2}>
           {[
             { label: "Today's Purchase", value: purchaseDash.todaysPurchase },
@@ -141,9 +145,9 @@ export default function ReportsPage() {
             </Grid>
           ))}
         </Grid>
-      )}
+      ))}
 
-      {tab === 3 && stock && (
+      {tab === 3 && (loading ? <PageLoader label="Loading stock report..." /> : stock && (
         <>
           <Grid container spacing={2} mb={3}>
             <Grid item xs={12} sm={6} md={4}>
@@ -191,9 +195,9 @@ export default function ReportsPage() {
             </Table>
           </TableContainer>
         </>
-      )}
+      ))}
 
-      {tab === 4 && dayBook && (
+      {tab === 4 && (loading ? <PageLoader label="Loading day book..." /> : dayBook && (
         <>
           <Typography variant="body2" color="text.secondary" mb={2}>
             Every posted transaction (vouchers, sales, purchases), chronologically. Total
@@ -234,9 +238,9 @@ export default function ReportsPage() {
             </Table>
           </TableContainer>
         </>
-      )}
+      ))}
 
-      {tab === 5 && trialBalance && (
+      {tab === 5 && (loading ? <PageLoader label="Loading trial balance..." /> : trialBalance && (
         <>
           <Box display="flex" gap={2} mb={2}>
             <Chip color={trialBalance.totalDebit === trialBalance.totalCredit ? "success" : "error"}
@@ -266,9 +270,9 @@ export default function ReportsPage() {
             </Table>
           </TableContainer>
         </>
-      )}
+      ))}
 
-      {tab === 6 && partyBalances && (
+      {tab === 6 && (loading ? <PageLoader label="Loading party balances..." /> : partyBalances && (
         <>
           <Grid container spacing={2} mb={3}>
             <Grid item xs={12} sm={6}>
@@ -336,9 +340,9 @@ export default function ReportsPage() {
             </Table>
           </TableContainer>
         </>
-      )}
+      ))}
 
-      {tab === 7 && cashFlow && (
+      {tab === 7 && (loading ? <PageLoader label="Loading cash flow..." /> : cashFlow && (
         <>
           <Typography variant="body2" color="text.secondary" mb={2}>
             Money in vs. money out this month (Receipts + Cash Sales vs. Payments), and the current Cash/Bank balances.
@@ -371,7 +375,7 @@ export default function ReportsPage() {
             </Grid>
           </Grid>
         </>
-      )}
+      ))}
     </>
   );
 }

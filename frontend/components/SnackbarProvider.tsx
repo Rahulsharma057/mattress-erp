@@ -1,13 +1,9 @@
 "use client";
 
-import {
-  createContext,
-  useCallback,
-  useContext,
-  useEffect,
-  useState,
-} from "react";
-import { Snackbar, Alert } from "@mui/material";
+import { createContext, useContext } from "react";
+import { toast, ToastContainer, Slide } from "react-toastify";
+import "react-toastify/dist/ReactToastify.css";
+
 type Severity = "success" | "error" | "info" | "warning";
 interface SnackbarContextValue {
   showMessage: (message: string, severity?: Severity) => void;
@@ -21,44 +17,33 @@ export const useSnackbar = () => {
   return ctx;
 };
 
-// Lets any component (or the axios interceptor via a module-level ref) show a toast,
-// without prop-drilling. This is the standard pattern for "global" UI feedback in Next.js.
-let externalShowMessage: ((message: string, severity?: Severity) => void) | null = null;
+// react-toastify's `toast()` is a plain module-level function, callable from anywhere
+// (including the axios interceptor in lib/api.ts, which runs outside the React tree) - so,
+// unlike the old MUI Snackbar version, this needs no module-level ref/useEffect dance to be
+// reachable outside the provider's own component state.
+const showMessage = (message: string, severity: Severity = "info") => {
+  toast(message, { type: severity });
+};
+
 export const showGlobalMessage = (message: string, severity: Severity = "error") => {
-  externalShowMessage?.(message, severity);
+  showMessage(message, severity);
 };
 
 export default function SnackbarProvider({ children }: { children: React.ReactNode }) {
-  const [state, setState] = useState<{ open: boolean; message: string; severity: Severity }>({
-    open: false, message: "", severity: "info",
-  });
-
-  const showMessage = useCallback((message: string, severity: Severity = "info") => {
-    setState({ open: true, message, severity });
-  }, []);
-
- useEffect(() => {
-  externalShowMessage = showMessage;
-
-  return () => {
-    if (externalShowMessage === showMessage) {
-      externalShowMessage = null;
-    }
-  };
-}, [showMessage]);
   return (
     <SnackbarContext.Provider value={{ showMessage }}>
       {children}
-      <Snackbar
-        open={state.open}
-        autoHideDuration={5000}
-        onClose={() => setState((s) => ({ ...s, open: false }))}
-        anchorOrigin={{ vertical: "bottom", horizontal: "center" }}
-      >
-        <Alert severity={state.severity} onClose={() => setState((s) => ({ ...s, open: false }))} sx={{ width: "100%" }}>
-          {state.message}
-        </Alert>
-      </Snackbar>
+      <ToastContainer
+        position="bottom-center"
+        autoClose={5000}
+        hideProgressBar={false}
+        newestOnTop
+        closeOnClick
+        pauseOnHover
+        draggable={false}
+        theme="colored"
+        transition={Slide}
+      />
     </SnackbarContext.Provider>
   );
 }

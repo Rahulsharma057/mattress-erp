@@ -18,6 +18,14 @@ const stockTransactionSchema = new mongoose.Schema(
         // entry only (damaged/missing/consumed samples never return to sellable stock - the
         // quantity already left at issue time, this just records why it isn't coming back).
         "sample_issue", "sample_return", "sample_written_off",
+        // Goods Receipt Note - see controllers/grnController.js. `grn_receipt` moves stock IN
+        // the moment goods are physically received and verified, BEFORE the supplier's
+        // Purchase Bill (pricing/GST/payable) is even created - see
+        // purchaseBillController.createPurchaseBill's `fromGRN` branch, which deliberately
+        // does NOT move stock again when billing against an already-received GRN.
+        // `grn_cancelled` reverses that receipt (see grnController.cancelGRN), only ever
+        // allowed before anything has been billed against the GRN.
+        "grn_receipt", "grn_cancelled",
       ],
       required: true,
     },
@@ -36,5 +44,11 @@ const stockTransactionSchema = new mongoose.Schema(
   },
   { timestamps: true }
 );
+
+// getStockTransactions sorts createdAt-desc always, and commonly filters by item - an
+// unindexed collection scan before this, and this collection only ever grows (every stock
+// movement in the system logs one here).
+stockTransactionSchema.index({ createdAt: -1 });
+stockTransactionSchema.index({ item: 1, createdAt: -1 });
 
 module.exports = mongoose.model("StockTransaction", stockTransactionSchema);

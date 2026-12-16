@@ -6,6 +6,7 @@ import {
   TableRow, TableCell, TableBody, Paper, TableContainer, Link as MLink,
 } from "@mui/material";
 import api from "@/lib/api";
+import PageLoader from "@/components/PageLoader";
 
 interface Employee { _id: string; name: string; }
 interface SalarySlipRow {
@@ -20,14 +21,20 @@ export default function SalarySlipsPage() {
   const [slips, setSlips] = useState<SalarySlipRow[]>([]);
   const [form, setForm] = useState({ employee: "", month: now.getMonth() + 1, year: now.getFullYear(), overtimeRatePerHour: "0" });
   const [generating, setGenerating] = useState(false);
+  const [loading, setLoading] = useState(true);
 
   const loadData = async () => {
-    const [empRes, slipRes] = await Promise.all([
-      api.get("/employees"),
-      api.get("/salary-slips"),
-    ]);
-    setEmployees(empRes.data);
-    setSlips(slipRes.data);
+    setLoading(true);
+    try {
+      const [empRes, slipRes] = await Promise.all([
+        api.get("/employees"),
+        api.get("/salary-slips"),
+      ]);
+      setEmployees(empRes.data);
+      setSlips(slipRes.data);
+    } finally {
+      setLoading(false);
+    }
   };
 
   useEffect(() => { loadData(); }, []);
@@ -79,33 +86,37 @@ export default function SalarySlipsPage() {
         </Grid>
       </Paper>
 
-      <TableContainer component={Paper}>
-        <Table>
-          <TableHead>
-            <TableRow>
-              <TableCell>Employee</TableCell>
-              <TableCell>Month/Year</TableCell>
-              <TableCell align="right">Net Pay</TableCell>
-              <TableCell>Slip</TableCell>
-            </TableRow>
-          </TableHead>
-          <TableBody>
-            {slips.map((s) => (
-              <TableRow key={s._id} hover>
-                <TableCell>{s.employee?.name}</TableCell>
-                <TableCell>{s.month}/{s.year}</TableCell>
-                <TableCell align="right">₹{s.netPay.toLocaleString("en-IN")}</TableCell>
-                <TableCell>
-                  {s.pdfUrl ? <MLink href={s.pdfUrl} target="_blank" rel="noopener">Download PDF</MLink> : "-"}
-                </TableCell>
+      {loading && slips.length === 0 ? (
+        <Paper><PageLoader label="Loading salary slips..." /></Paper>
+      ) : (
+        <TableContainer component={Paper}>
+          <Table>
+            <TableHead>
+              <TableRow>
+                <TableCell>Employee</TableCell>
+                <TableCell>Month/Year</TableCell>
+                <TableCell align="right">Net Pay</TableCell>
+                <TableCell>Slip</TableCell>
               </TableRow>
-            ))}
-            {slips.length === 0 && (
-              <TableRow><TableCell colSpan={4} align="center">No salary slips generated yet</TableCell></TableRow>
-            )}
-          </TableBody>
-        </Table>
-      </TableContainer>
+            </TableHead>
+            <TableBody>
+              {slips.map((s) => (
+                <TableRow key={s._id} hover>
+                  <TableCell>{s.employee?.name}</TableCell>
+                  <TableCell>{s.month}/{s.year}</TableCell>
+                  <TableCell align="right">₹{s.netPay.toLocaleString("en-IN")}</TableCell>
+                  <TableCell>
+                    {s.pdfUrl ? <MLink href={s.pdfUrl} target="_blank" rel="noopener">Download PDF</MLink> : "-"}
+                  </TableCell>
+                </TableRow>
+              ))}
+              {slips.length === 0 && (
+                <TableRow><TableCell colSpan={4} align="center">No salary slips generated yet</TableCell></TableRow>
+              )}
+            </TableBody>
+          </Table>
+        </TableContainer>
+      )}
 
       <Typography variant="body2" color="text.secondary" mt={3}>
         Generating pulls attendance for that month, computes pay, renders a PDF, and uploads

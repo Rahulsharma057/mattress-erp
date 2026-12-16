@@ -98,7 +98,11 @@ const generateVoucherReceiptPDF = (voucher, { partyName, settlementName, invoice
 // NOTE: there is no discount field anywhere in the data model (models/BillItem.js) - every
 // line's Discount column below is always ₹0 rather than a fabricated value, since this ERP
 // has no discount mechanism to read from.
-const generateSalesInvoicePDF = (bill, { partyDetails, amountPaid, balanceDue }) => {
+// `company` (CompanySettings singleton, optional) prints a fixed "BANK DETAILS" block - the
+// one account this company always wants paid into, same source and same fields as the
+// Dispatch Invoice (see generateDispatchInvoicePDF) - never derived from any specific
+// payment/ledger. Omitted entirely if no bank fields are filled in on Company Settings.
+const generateSalesInvoicePDF = (bill, { partyDetails, amountPaid, balanceDue, company }) => {
   return new Promise((resolve, reject) => {
     const doc = new PDFDocument({ margin: 40, size: "A4" });
     const chunks = [];
@@ -232,6 +236,20 @@ const generateSalesInvoicePDF = (bill, { partyDetails, amountPaid, balanceDue })
     doc.moveDown(0.5);
     doc.fontSize(12).font("Helvetica-Bold").text(`Payment Status: ${paymentStatus}`, summaryLabelX, doc.y, { width: 220, align: "right" });
 
+    const bankLines = [
+      company?.bankName,
+      company?.bankAccountHolderName && `A/c Name: ${company.bankAccountHolderName}`,
+      company?.bankAccountNumber && `A/c No.: ${company.bankAccountNumber}`,
+      company?.bankIfscCode && `IFSC: ${company.bankIfscCode}`,
+      company?.bankBranch && `Branch: ${company.bankBranch}`,
+    ].filter(Boolean);
+    if (bankLines.length > 0) {
+      doc.moveDown(1);
+      doc.fontSize(9).font("Helvetica-Bold").fillColor("black").text("BANK DETAILS / PAYMENT TO BE MADE TO:", left, doc.y, { width: pageWidth });
+      doc.font("Helvetica").fontSize(8.5);
+      bankLines.forEach((line) => doc.text(line, left, doc.y, { width: pageWidth }));
+    }
+
     doc.end();
   });
 };
@@ -257,10 +275,10 @@ const INV_GRAY = "#555555";
 // `company.logoUrl` is set, it's fetched and embedded in the header (falls back to the
 // text-only header on any fetch failure - see utils/cloudinaryImage.fetchLogoAsPngBuffer,
 // which is why this function is async). `paymentInfo` (see
-// dispatchController.resolvePaymentReceivedInfo) is the real "Payment Received In" data,
-// resolved purely from posted Receipt vouchers and their ledgers - there is no configured
-// company bank account anywhere in this ERP to fall back to (see
-// models/CompanySettings.js's note on why that was removed).
+// dispatchController.resolvePaymentReceivedInfo) carries `amountPaid` (the real amount
+// actually received so far, from posted Receipt vouchers) and `accounts` - always the ONE
+// fixed company bank account from Company Settings (see models/CompanySettings.js's note on
+// why), never the real receiving ledger's own bank fields.
 
 const generateDispatchInvoicePDF = async (
   bill,
@@ -826,8 +844,9 @@ const generateDispatchInvoicePDF = async (
       ? pr.accounts
       : [];
 
-    // Display actual ledger details only.
-    // Do not add hardcoded bank account information.
+    // `accounts` is always a single fixed company account built from CompanySettings (see
+    // dispatchController.buildCompanyBankAccount / salesBillController) - this rendering code
+    // itself doesn't care where it came from, so it works unchanged either way.
     const describeAccount = (account) => {
       const details = [
         account.bankName,
@@ -1246,5 +1265,86 @@ const generateDispatchInvoicePDF = async (
   });
 };
 
+// Renders the Gate Pass PDF for one Dispatch - the document security checks before letting
+// the vehicle leave with goods (see controllers/dispatchController.getGatePassPDF). Pulls
+// vehicle/driver straight from `dispatch.transport` and the item list from
+// `dispatch.packingList` (already populated with `item`/`variant`) - never re-derives either,
+// since both are already this dispatch's own authoritative record of what's physically
+// moving. Printed with a "DRAFT" watermark-style label whenever the gate pass hasn't been
+// published yet (see Dispatch.gatePassStatus) - a draft can still be previewed/reprinted
+// freely, but should not be mistaken for the finalized, numbered document.
+const generateGatePassPDF = (dispatch, bill, company) => {
+  return new Promise((resolve, reject) => {
+    const doc = new PDFDocument({ margin: 40, size: "A4" });
+    const chunks = [];
+    doc.on("data", (chunk) => chunks.push(chunk));
+    doc.on("end", () => resolve(Buffer.concat(chunks)));
+    doc.on("error", reject);
 
-module.exports = { generateSalarySlipPDF, generateVoucherReceiptPDF, generateSalesInvoicePDF, generateDispatchInvoicePDF };
+    const left = doc.page.margins.left;
+    const pageWidth = doc.page.width - left - doc.page.margins.right;
+    const isPublished = dispatch.gatePassStatus === "published";
+
+    doc.fontSize(16).font("Helvetica-Bold").fillColor("black").text(company?.name || "Company", { align: "center" });
+    if (company?.addressLine1) doc.fontSize(9).font("Helvetica").fillColor("gray").text(company.addressLine1, { align: "center" });
+    doc.moveDown(0.5);
+    doc.fontSize(14).font("Helvetica-Bold").fillColor(isPublished ? "black" : "#b71c1c").text(isPublished ? "GATE PASS" : "GATE PASS (DRAFT)", { align: "center" });
+    doc.fillColor("black").moveDown(1);
+
+    const topY = doc.y;
+    doc.fontSize(10).font("Helvetica-Bold").text(`Gate Pass No: ${dispatch.gatePassNumber || "Not yet published"}`, left, topY, { width: 260 });
+    doc.font("Helvetica");
+    doc.text(`Dispatch No: ${dispatch.dispatchNumber}`, left, doc.y, { width: 260 });
+    doc.text(`Sales Bill No: ${bill?.billNumber || "-"}`, left, doc.y, { width: 260 });
+    doc.text(`Date: ${new Date(dispatch.dispatchDate).toLocaleDateString("en-IN")}`, left, doc.y, { width: 260 });
+
+    const rightX = left + 300;
+    const rightWidth = pageWidth - 300;
+    doc.font("Helvetica-Bold").text("Party:", rightX, topY, { width: rightWidth });
+    doc.font("Helvetica").text(dispatch.party?.name || bill?.party?.name || "-", rightX, doc.y, { width: rightWidth });
+    doc.text(`Vehicle No: ${dispatch.transport?.vehicleNumber || "-"}`, rightX, doc.y, { width: rightWidth });
+    doc.text(`Driver: ${dispatch.transport?.driverName || "-"}${dispatch.transport?.driverPhone ? ` (${dispatch.transport.driverPhone})` : ""}`, rightX, doc.y, { width: rightWidth });
+
+    doc.x = left;
+    doc.y = Math.max(doc.y, topY + 70);
+    doc.moveDown(1);
+
+    const cols = [
+      { label: "#", width: 24, align: "left" },
+      { label: "Item", width: 260, align: "left" },
+      { label: "Specification", width: 140, align: "left" },
+      { label: "Quantity", width: 80, align: "right" },
+    ];
+    let cx = left;
+    const colX = cols.map((c) => { const x = cx; cx += c.width; return x; });
+    const drawRow = (cells, { header = false } = {}) => {
+      doc.font(header ? "Helvetica-Bold" : "Helvetica").fontSize(header ? 9.5 : 9);
+      const rowY = doc.y;
+      cells.forEach((text, i) => doc.text(String(text), colX[i] + 2, rowY, { width: cols[i].width - 4, align: cols[i].align }));
+      doc.y = rowY + 16;
+      doc.moveTo(left, doc.y - 2).lineTo(left + pageWidth, doc.y - 2).strokeColor(header ? "#2e7d32" : "#eee").lineWidth(header ? 1.2 : 0.5).stroke();
+      doc.strokeColor("black").lineWidth(1);
+    };
+    drawRow(cols.map((c) => c.label), { header: true });
+    (dispatch.packingList || []).forEach((line, idx) => {
+      const sizeLabel = line.variant && !line.variant.isUnspecified ? line.variant.sizeLabel : "-";
+      drawRow([idx + 1, line.item?.name || "-", sizeLabel, `${line.quantity} ${line.item?.unit || ""}`]);
+    });
+
+    doc.moveDown(3);
+    const sigY = doc.y;
+    const sigWidth = pageWidth / 3 - 10;
+    ["Issued By", "Security Check", "Receiver's Signature"].forEach((label, i) => {
+      const x = left + i * (sigWidth + 15);
+      doc.moveTo(x, sigY).lineTo(x + sigWidth, sigY).strokeColor("#999").stroke();
+      doc.fontSize(8.5).font("Helvetica").fillColor("black").text(label, x, sigY + 3, { width: sigWidth, align: "center" });
+    });
+
+    doc.end();
+  });
+};
+
+module.exports = {
+  generateSalarySlipPDF, generateVoucherReceiptPDF, generateSalesInvoicePDF, generateDispatchInvoicePDF,
+  generateGatePassPDF,
+};

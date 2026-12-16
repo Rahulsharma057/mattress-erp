@@ -71,7 +71,7 @@ const getStockTransactions = asyncHandler(async (req, res) => {
     filter.$or = [{ remarks: re }, { item: { $in: matchingItems.map((i) => i._id) } }];
   }
 
-  const query = StockTransaction.find(filter).populate("item", "name unit").sort({ createdAt: -1 });
+  const query = StockTransaction.find(filter).populate("item", "name unit").sort({ createdAt: -1 }).lean();
 
   if (!req.query.page) {
     const txns = await query.limit(500);

@@ -12,6 +12,7 @@ import DeleteIcon from "@mui/icons-material/Delete";
 import api from "@/lib/api";
 import ConfirmDialog from "@/components/ConfirmDialog";
 import { useSnackbar } from "@/components/SnackbarProvider";
+import PageLoader from "@/components/PageLoader";
 
 interface Department { _id: string; name: string; }
 interface Employee {
@@ -39,14 +40,20 @@ export default function EmployeeMasterPage() {
   const [deleteTarget, setDeleteTarget] = useState<Employee | null>(null);
   const [deleting, setDeleting] = useState(false);
   const [deleteDeptTarget, setDeleteDeptTarget] = useState<Department | null>(null);
+  const [loading, setLoading] = useState(true);
 
   const loadData = async () => {
-    const [empRes, deptRes] = await Promise.all([
-      api.get("/employees"),
-      api.get("/employees/departments"),
-    ]);
-    setEmployees(empRes.data);
-    setDepartments(deptRes.data);
+    setLoading(true);
+    try {
+      const [empRes, deptRes] = await Promise.all([
+        api.get("/employees"),
+        api.get("/employees/departments"),
+      ]);
+      setEmployees(empRes.data);
+      setDepartments(deptRes.data);
+    } finally {
+      setLoading(false);
+    }
   };
 
   useEffect(() => { loadData(); }, []);
@@ -132,6 +139,9 @@ export default function EmployeeMasterPage() {
         </Box>
       </Box>
 
+      {loading && employees.length === 0 ? (
+        <Paper><PageLoader label="Loading employees..." /></Paper>
+      ) : (
       <TableContainer component={Paper}>
         <Table>
           <TableHead>
@@ -160,6 +170,7 @@ export default function EmployeeMasterPage() {
           </TableBody>
         </Table>
       </TableContainer>
+      )}
 
       {/* Manage Departments dialog: list + inline add/edit/delete */}
       <Dialog open={deptOpen} onClose={() => setDeptOpen(false)} fullWidth maxWidth="xs">

@@ -5,6 +5,9 @@ const SalarySlip = require("../models/SalarySlip");
 const { computeSalary } = require("../services/salaryCalc");
 const { generateSalarySlipPDF } = require("../services/pdfGenerator");
 const { uploadToCloudinary } = require("../config/cloudinary");
+const { resolveEmployeeFilter } = require("../utils/ownershipScope");
+
+const SALARY_PRIVILEGED_ROLES = ["super_admin", "admin"];
 
 // @desc Generate (or re-generate) a salary slip for one employee for a given month/year
 // @route POST /api/salary-slips/generate
@@ -70,14 +73,23 @@ const generateSalarySlip = asyncHandler(async (req, res) => {
   res.status(201).json(slip);
 });
 
-// @desc List salary slips (filter by employee, month, year)
+// @desc List salary slips (filter by employee, month, year). A self-scoped caller
+//       (employee/salesman) always gets only their OWN slips - identity comes from their
+//       own linked Employee profile (req.user.employee), never from ?employee=.
 const getSalarySlips = asyncHandler(async (req, res) => {
-  const filter = {};
-  if (req.query.employee) filter.employee = req.query.employee;
+  const employeeFilter = resolveEmployeeFilter({
+    role: req.user.role,
+    privilegedRoles: SALARY_PRIVILEGED_ROLES,
+    ownEmployeeId: req.user.employee,
+    requestedEmployeeId: req.query.employee,
+  });
+  if (employeeFilter === null) return res.json([]); // self-scoped caller with no Employee profile linked
+
+  const filter = { ...employeeFilter };
   if (req.query.month) filter.month = Number(req.query.month);
   if (req.query.year) filter.year = Number(req.query.year);
 
-  const slips = await SalarySlip.find(filter).populate("employee", "name designation").sort({ year: -1, month: -1 });
+  const slips = await SalarySlip.find(filter).populate("employee", "name designation").sort({ year: -1, month: -1 }).limit(500).lean();
   res.json(slips);
 });
 

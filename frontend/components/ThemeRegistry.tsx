@@ -1,11 +1,13 @@
 "use client";
 
 import { ThemeProvider, createTheme, CssBaseline } from "@mui/material";
+import { appFont } from "@/lib/fonts";
 
 // Green & white production ERP theme - green as the single brand accent (buttons, active
 // nav, primary actions), everything else neutral white/grey so financial tables and forms
 // stay the visual focus instead of competing with the chrome around them.
 const theme = createTheme({
+  typography: { fontFamily: appFont.style.fontFamily },
   palette: {
     mode: "light",
     primary: { main: "#2E7D32", dark: "#1B5E20", light: "#66BB6A", contrastText: "#FFFFFF" },

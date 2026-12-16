@@ -9,6 +9,8 @@ const { generateSalarySlip, getSalarySlips } = require("../controllers/salarySli
 router.use(protect);
 
 router.post("/generate", allowRoles("super_admin", "admin"), generateSalarySlipValidator, validate, generateSalarySlip);
-router.get("/", getSalarySlips); // employees can view their own via ?employee= filter (add ownership check later)
+// getSalarySlips forces a non-privileged caller (employee/salesman) to their own Employee
+// record regardless of any ?employee= they pass - see utils/ownershipScope.js.
+router.get("/", allowRoles("super_admin", "admin", "employee", "salesman"), getSalarySlips);
 
 module.exports = router;

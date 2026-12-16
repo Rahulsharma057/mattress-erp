@@ -2,10 +2,12 @@ const asyncHandler = require("express-async-handler");
 const WorkOrder = require("../models/WorkOrder");
 const BillOfMaterial = require("../models/BillOfMaterial");
 const Item = require("../models/Item");
+const ItemVariant = require("../models/ItemVariant");
 const StockTransaction = require("../models/StockTransaction");
 const withTransaction = require("../utils/withTransaction");
 const { getOrCreateVariant, applyVariantStockDelta } = require("../services/itemVariants");
 const { buildProductionPlan } = require("../utils/workOrderProduction");
+const { buildVariantConsumptionPlan } = require("../utils/variantConsumptionPlan");
 
 const { STAGES } = WorkOrder;
 // Real production sequence (excludes "cancelled", which can happen from any stage separately)
@@ -43,7 +45,9 @@ const getWorkOrders = asyncHandler(async (req, res) => {
     .populate("items.item", "name unit productCode")
     .populate("items.variant", "sizeLabel")
     .populate("stageHistory.changedBy", "name")
-    .sort({ scheduledDate: -1 });
+    .sort({ scheduledDate: -1 })
+    .limit(500)
+    .lean();
   res.json(orders);
 });
 
@@ -127,7 +131,9 @@ const advanceStage = asyncHandler(async (req, res) => {
       throw err;
     }
 
-    // Verify stock sufficiency for every component BEFORE deducting any of them.
+    // Verify stock sufficiency for every component BEFORE deducting any of them. Checked
+    // against Item.stockQty (the authoritative rollup total, regardless of which variant or
+    // legacy non-variant path put the stock there) - not any one variant's own figure.
     for (const [componentId, qtyNeeded] of Object.entries(consumptionPlan)) {
       const componentItem = await Item.findById(componentId);
       if (!componentItem) {
@@ -145,7 +151,28 @@ const advanceStage = asyncHandler(async (req, res) => {
     // (e.g. after consuming raw material but before crediting output) can never happen.
     await withTransaction(async (session) => {
       for (const [componentId, qtyNeeded] of Object.entries(consumptionPlan)) {
-        await Item.findByIdAndUpdate(componentId, { $inc: { stockQty: -qtyNeeded } }, { session });
+        // Previously this only decremented Item.stockQty directly, never touching any
+        // ItemVariant - so a component that actually holds its stock in one or more sized
+        // variants (received via Purchase/GRN with real dimensions) silently drifted: the
+        // variant-level figures kept showing stock that had already been consumed. BOM itself
+        // has no size info (a component is just `item` + `quantityRequired`), so this can't
+        // target one specific variant the way a Sales line does - instead it draws down
+        // whichever of the component's EXISTING variants actually hold stock, oldest first
+        // (same FIFO-apportionment idea Dispatch already uses for its own "which line did this
+        // come from" ambiguity - see models/Dispatch.js), capped at what each one really has.
+        // Only the portion that no variant can account for (stock that arrived through the
+        // variant-blind manual Stock Receive path - see stockController.applyStockDelta) falls
+        // back to the old Item-only decrement, exactly as before - so an item that was never
+        // variant-tracked at all sees no behavior change, and nothing is ever pushed negative
+        // on a variant that was never really holding the stock being consumed.
+        const variants = await ItemVariant.find({ item: componentId }).sort({ createdAt: 1 }).session(session);
+        const { allocations, unattributedQty } = buildVariantConsumptionPlan(variants, qtyNeeded);
+        for (const { variantId, quantity } of allocations) {
+          await applyVariantStockDelta(variantId, componentId, -quantity, session);
+        }
+        if (unattributedQty > 0) {
+          await Item.findByIdAndUpdate(componentId, { $inc: { stockQty: -unattributedQty } }, { session });
+        }
         await StockTransaction.create([{
           type: "bom_consumption", item: componentId, quantity: qtyNeeded,
           referenceWorkOrder: wo._id, remarks: `Consumed for Work Order ${wo.workOrderNumber}`, createdBy: req.user._id,

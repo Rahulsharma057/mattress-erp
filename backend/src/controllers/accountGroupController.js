@@ -1,5 +1,7 @@
 const asyncHandler = require("express-async-handler");
 const AccountGroup = require("../models/AccountGroup");
+const Ledger = require("../models/Ledger");
+const { findReferenceBlockers, buildDeleteBlockMessage } = require("../utils/referentialGuard");
 
 const createAccountGroup = asyncHandler(async (req, res) => {
   const group = await AccountGroup.create(req.body);
@@ -21,11 +23,22 @@ const updateAccountGroup = asyncHandler(async (req, res) => {
 });
 
 const deleteAccountGroup = asyncHandler(async (req, res) => {
-  const group = await AccountGroup.findByIdAndDelete(req.params.id);
+  const group = await AccountGroup.findById(req.params.id);
   if (!group) {
     res.status(404);
     throw new Error("Account group not found");
   }
+
+  const blockers = await findReferenceBlockers([
+    { model: Ledger, query: { accountGroup: group._id }, label: "Ledger(s)" },
+  ]);
+  const blockMessage = buildDeleteBlockMessage("Account Group", blockers);
+  if (blockMessage) {
+    res.status(409);
+    throw new Error(blockMessage);
+  }
+
+  await group.deleteOne();
   res.json({ message: "Account group deleted" });
 });
 

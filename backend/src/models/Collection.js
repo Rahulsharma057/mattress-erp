@@ -50,4 +50,9 @@ const collectionSchema = new mongoose.Schema(
   { timestamps: true }
 );
 
+// getCollections' two real-world views: an approver seeing everyone's (plain date sort) and
+// a salesman's own (backend-forced `salesman` filter, see collectionController.getCollections).
+collectionSchema.index({ date: -1 });
+collectionSchema.index({ salesman: 1, date: -1 });
+
 module.exports = mongoose.model("Collection", collectionSchema);

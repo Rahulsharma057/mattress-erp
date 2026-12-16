@@ -55,5 +55,10 @@ const workOrderSchema = new mongoose.Schema(
   { timestamps: true }
 );
 
+// getWorkOrders sorts scheduledDate-desc always, and commonly filters by currentStage (e.g.
+// the production board's "ready_to_dispatch" column) - an unindexed collection scan before this.
+workOrderSchema.index({ scheduledDate: -1 });
+workOrderSchema.index({ currentStage: 1, scheduledDate: -1 });
+
 module.exports = mongoose.model("WorkOrder", workOrderSchema);
 module.exports.STAGES = STAGES;

@@ -30,7 +30,9 @@ const getExpenseClaims = asyncHandler(async (req, res) => {
     .populate("salesman", "name")
     .populate("adminApprovedBy", "name")
     .populate("superAdminApprovedBy", "name")
-    .sort({ date: -1 });
+    .sort({ date: -1 })
+    .limit(500)
+    .lean();
   res.json(claims);
 });
 
