@@ -11,6 +11,7 @@ import DeleteOutlineIcon from "@mui/icons-material/DeleteOutline";
 import DeleteIcon from "@mui/icons-material/Delete";
 import AddIcon from "@mui/icons-material/Add";
 import CloseIcon from "@mui/icons-material/Close";
+import ContentCopyOutlinedIcon from "@mui/icons-material/ContentCopyOutlined";
 import api from "@/lib/api";
 import ConfirmDialog from "@/components/ConfirmDialog";
 import PageLoader from "@/components/PageLoader";
@@ -100,6 +101,18 @@ export default function BillOfMaterialsPage() {
     setRows(bom.components.map((c) => ({ item: c.item._id, quantityRequired: String(c.quantityRequired) })));
     setOpen(true);
   };
+  // Shortcut for "same mix of raw materials, different finished item (or just different
+  // quantities)" - copies an existing BOM's component rows into a fresh, unsaved BOM so the
+  // user only has to pick the target item and tweak numbers, instead of typing every
+  // component from scratch. Never touches the source BOM; editingId stays null so Save always
+  // creates a new document.
+  const openDuplicate = (bom: Bom) => {
+    setEditingId(null);
+    setFinishedItem("");
+    setRows(bom.components.map((c) => ({ item: c.item._id, quantityRequired: String(c.quantityRequired) })));
+    setOpen(true);
+    showMessage(`Components copied from "${bom.finishedItem?.name}"'s BOM - pick the target item and adjust quantities`, "info");
+  };
 
   const addRow = () => setRows((prev) => [...prev, { ...emptyRow }]);
   const removeRow = (idx: number) => setRows((prev) => prev.filter((_, i) => i !== idx));
@@ -181,6 +194,7 @@ export default function BillOfMaterialsPage() {
                   </TableCell>
                   <TableCell align="right" sx={{ whiteSpace: "nowrap" }}>
                     <Tooltip title="Edit"><IconButton size="small" sx={iconBtnSx} onClick={() => openEdit(bom)}><EditOutlinedIcon sx={{ fontSize: 18 }} /></IconButton></Tooltip>
+                    <Tooltip title="Duplicate as a new BOM"><IconButton size="small" sx={iconBtnSx} onClick={() => openDuplicate(bom)}><ContentCopyOutlinedIcon sx={{ fontSize: 16 }} /></IconButton></Tooltip>
                     <Tooltip title="Delete"><IconButton size="small" sx={{ ...iconBtnSx, color: "error.main" }} onClick={() => setDeleteTarget(bom)}><DeleteOutlineIcon sx={{ fontSize: 18 }} /></IconButton></Tooltip>
                   </TableCell>
                 </TableRow>

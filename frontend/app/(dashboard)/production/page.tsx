@@ -31,17 +31,19 @@ import Inventory2OutlinedIcon from "@mui/icons-material/Inventory2Outlined";
 import LocalShippingOutlinedIcon from "@mui/icons-material/LocalShippingOutlined";
 import ChevronLeftIcon from "@mui/icons-material/ChevronLeft";
 import ChevronRightIcon from "@mui/icons-material/ChevronRight";
+import ContentCopyOutlinedIcon from "@mui/icons-material/ContentCopyOutlined";
 import api from "@/lib/api";
 import ConfirmDialog from "@/components/ConfirmDialog";
 import { useSnackbar } from "@/components/SnackbarProvider";
 
-interface Item { _id: string; name: string; unit: string; productCode?: string; }
+interface Item { _id: string; name: string; unit: string; productCode?: string; category?: string; }
 interface WOLine {
   item: Item; plannedQty: number; producedQty: number; scrapQty: number;
   length?: number; width?: number; thickness?: number; density?: number; unit?: string;
   variant?: { _id: string; sizeLabel: string };
 }
 interface BomComponent { item: { _id: string; name: string; unit: string; stockQty: number }; quantityRequired: number; }
+interface BomSummary { _id: string; finishedItem: { _id: string; name: string }; components: { item: { _id: string; name: string; unit: string }; quantityRequired: number }[]; }
 interface StageEvent { stage: string; changedBy?: { name: string }; changedAt: string; remarks?: string; }
 interface WorkOrder {
   _id: string; workOrderNumber: string; items: WOLine[]; currentStage: string;
@@ -147,7 +149,18 @@ export default function ProductionPage() {
   // BOM lookup cache for the create dialog's raw-material preview, keyed by finished item id.
   // `null` means "already checked, no BOM defined for this item" (404) - kept distinct from
   // "not fetched yet" (key absent) so we don't refetch a known-missing BOM on every keystroke.
+  // Cleared every time the create dialog opens (see openCreateDialog) so stock figures shown
+  // are never left over from a previous time the dialog was open in this session.
   const [bomByItem, setBomByItem] = useState<Record<string, BomComponent[] | null>>({});
+  // Full BOM list (all finished items), fetched once, purely so the "Copy from existing BOM"
+  // shortcut below has something to offer when the selected item has no BOM of its own yet.
+  const [allBoms, setAllBoms] = useState<BomSummary[]>([]);
+  // Which work-order line (by item id) is currently using the "copy BOM" shortcut, and the
+  // in-progress component rows being edited before they're saved as that item's new BOM.
+  const [copyBomForItem, setCopyBomForItem] = useState<string | null>(null);
+  const [copyBomSourceId, setCopyBomSourceId] = useState("");
+  const [copyBomRows, setCopyBomRows] = useState<{ item: string; quantityRequired: string }[]>([]);
+  const [copyBomSaving, setCopyBomSaving] = useState(false);
 
   const [produceDialogWO, setProduceDialogWO] = useState<WorkOrder | null>(null);
   // Keyed by LINE INDEX, not item id - a work order can have the same item on multiple lines
@@ -171,12 +184,14 @@ export default function ProductionPage() {
     // would run at all (same bug already fixed in Sales/Purchase/Accounts/Salesman - see the
     // matching note in sales/page.tsx's loadData). This is what made the Work Order table
     // appear to not show at all.
-    const [itemRes, woRes] = await Promise.allSettled([
+    const [itemRes, woRes, bomRes] = await Promise.allSettled([
       api.get("/masters/items"),
       api.get("/production/work-orders"),
+      api.get("/production/bom"),
     ]);
     if (itemRes.status === "fulfilled") setItems(itemRes.value.data);
     if (woRes.status === "fulfilled") setOrders(woRes.value.data);
+    if (bomRes.status === "fulfilled") setAllBoms(bomRes.value.data);
   };
 
   useEffect(() => { loadData().finally(() => setLoading(false)); }, []);
@@ -277,6 +292,51 @@ export default function ProductionPage() {
     showMessage("Work order cancelled", "success");
     setCancelTarget(null);
     await loadData();
+  };
+
+  // ---- "Copy from existing BOM" shortcut (create-WO dialog, for an item with no BOM yet) ----
+  // Reuses the real BillOfMaterial CRUD (POST /production/bom) - this is NOT a parallel
+  // work-order-local override, it creates the item's actual BOM, same as the Bill of
+  // Materials page would, just pre-filled from another item's component list so the user
+  // only has to adjust quantities instead of typing every raw material from scratch.
+  const openCopyBom = (itemId: string) => {
+    setCopyBomForItem(itemId);
+    setCopyBomSourceId("");
+    setCopyBomRows([]);
+  };
+  const applyCopyBomSource = (sourceBomId: string) => {
+    setCopyBomSourceId(sourceBomId);
+    const source = allBoms.find((b) => b._id === sourceBomId);
+    setCopyBomRows(source ? source.components.map((c) => ({ item: c.item._id, quantityRequired: String(c.quantityRequired) })) : []);
+  };
+  const addCopyBomRow = () => setCopyBomRows((prev) => [...prev, { item: "", quantityRequired: "" }]);
+  const removeCopyBomRow = (idx: number) => setCopyBomRows((prev) => prev.filter((_, i) => i !== idx));
+  const updateCopyBomRow = (idx: number, patch: Partial<{ item: string; quantityRequired: string }>) =>
+    setCopyBomRows((prev) => prev.map((r, i) => (i === idx ? { ...r, ...patch } : r)));
+  const canSaveCopyBom = copyBomForItem && copyBomRows.length > 0 && copyBomRows.every((r) => r.item && Number(r.quantityRequired) > 0);
+
+  const saveCopyBom = async () => {
+    if (!copyBomForItem) return;
+    setCopyBomSaving(true);
+    try {
+      await api.post("/production/bom", {
+        finishedItem: copyBomForItem,
+        components: copyBomRows.map((r) => ({ item: r.item, quantityRequired: Number(r.quantityRequired) })),
+      });
+      showMessage("BOM created from copy - raw material preview will now show", "success");
+      // Re-fetch rather than trust the POST response directly - createBom's response isn't
+      // populated (item would just be a raw id string), and the preview/picker below both
+      // need `item.name`/`unit`/`stockQty` populated the same way getBomByItem/getBoms do.
+      const [itemBomRes, allBomsRes] = await Promise.all([
+        api.get(`/production/bom/item/${copyBomForItem}`),
+        api.get("/production/bom"),
+      ]);
+      setBomByItem((prev) => ({ ...prev, [copyBomForItem]: itemBomRes.data.components }));
+      setAllBoms(allBomsRes.data);
+      setCopyBomForItem(null);
+    } finally {
+      setCopyBomSaving(false);
+    }
   };
 
   const canCreate = form.workOrderNumber && lines.every((l) => l.item && Number(l.plannedQty) > 0);
@@ -406,7 +466,13 @@ export default function ProductionPage() {
     variant="contained"
     disableElevation
     startIcon={<AddIcon sx={{ fontSize: 18 }} />}
-    onClick={() => setCreateOpen(true)}
+    onClick={() => {
+      // Reset the BOM-preview cache every time this dialog opens, not just when new items
+      // appear in `lines` - otherwise stock figures from the LAST time this dialog was open
+      // keep showing even after real consumption/purchases have changed them since.
+      setBomByItem({});
+      setCreateOpen(true);
+    }}
     sx={{
       minHeight: 35,
       px: 1.75,
@@ -841,6 +907,22 @@ export default function ProductionPage() {
                 >
                   <StageChip stage={wo.currentStage} />
                 </Box>
+                {/* Plain-language produced/pending read, alongside the detailed stage name
+                    above - "Ready to Dispatch" doesn't obviously read as "already produced"
+                    at a glance, so this spells it out directly. */}
+                <Typography
+                  variant="caption"
+                  display="block"
+                  sx={{
+                    mt: 0.25,
+                    fontWeight: 600,
+                    color: wo.currentStage === "ready_to_dispatch" ? T.green
+                      : wo.currentStage === "cancelled" ? "text.disabled" : "#b26a00",
+                  }}
+                >
+                  {wo.currentStage === "ready_to_dispatch" ? "✓ Produced"
+                    : wo.currentStage === "cancelled" ? "—" : "Pending"}
+                </Typography>
               </TableCell>
 
               {/* Actions */}
@@ -1212,9 +1294,19 @@ export default function ProductionPage() {
                 if (bomComponents === undefined) return null;
                 if (bomComponents === null) {
                   return (
-                    <Typography variant="caption" color="text.secondary" display="block" sx={{ mt: 1.5 }}>
-                      Is item ki koi BOM nahi bani - raw material preview nahi dikh sakta (Production → Bill of Materials se bana sakte ho).
-                    </Typography>
+                    <Box sx={{ mt: 1.5, display: "flex", alignItems: "center", gap: 1, flexWrap: "wrap" }}>
+                      <Typography variant="caption" color="text.secondary">
+                        Is item ki koi BOM nahi bani - raw material preview nahi dikh sakta.
+                      </Typography>
+                      <Button
+                        size="small"
+                        startIcon={<ContentCopyOutlinedIcon sx={{ fontSize: 15 }} />}
+                        onClick={() => openCopyBom(line.item)}
+                        sx={{ fontSize: 11.5, fontWeight: 700, textTransform: "none", color: T.greenDark, py: 0.25 }}
+                      >
+                        Copy from existing BOM
+                      </Button>
+                    </Box>
                   );
                 }
                 return (
@@ -1246,6 +1338,74 @@ export default function ProductionPage() {
           <Button color="inherit" onClick={() => setCreateOpen(false)}>Cancel</Button>
           <Button variant="contained" color="success" disableElevation disabled={saving || !canCreate} onClick={handleCreate}>
             {saving ? "Creating..." : "Create Work Order"}
+          </Button>
+        </DialogActions>
+      </Dialog>
+
+      {/* ---------- Copy BOM shortcut: pick an existing BOM as a template for this item ---------- */}
+      <Dialog open={!!copyBomForItem} onClose={() => setCopyBomForItem(null)} fullWidth maxWidth="sm" scroll="paper">
+        <DialogHeader title="Copy an Existing BOM" onClose={() => setCopyBomForItem(null)} />
+        <DialogContent dividers>
+          <Typography variant="body2" color="text.secondary" mb={2}>
+            Kisi existing BOM se components copy karo, fir quantity (zyada/kam) adjust kar ke is item
+            ke liye naya BOM save karo - har component ki qty "per unit" hoti hai.
+          </Typography>
+          <TextField
+            select fullWidth size="small" label="Copy components from"
+            value={copyBomSourceId} onChange={(e) => applyCopyBomSource(e.target.value)}
+            sx={{ mb: 2 }}
+          >
+            {allBoms.map((b) => (
+              <MenuItem key={b._id} value={b._id}>
+                {b.finishedItem?.name} ({b.components.length} component{b.components.length === 1 ? "" : "s"})
+              </MenuItem>
+            ))}
+          </TextField>
+          {allBoms.length === 0 && (
+            <Typography variant="caption" color="error.main" display="block" sx={{ mb: 2 }}>
+              Koi BOM abhi exist nahi karta copy karne ke liye - Production → Bill of Materials se pehla banao.
+            </Typography>
+          )}
+
+          {copyBomRows.length > 0 && (
+            <>
+              <Divider sx={{ mb: 1.5 }} />
+              <Box display="flex" alignItems="center" justifyContent="space-between" mb={1}>
+                <Typography variant="body2" fontWeight={700} sx={{ color: T.greenDark }}>Raw Material Components</Typography>
+                <Button size="small" color="success" startIcon={<AddIcon />} onClick={addCopyBomRow}>Add component</Button>
+              </Box>
+              {copyBomRows.map((row, idx) => (
+                <Grid container spacing={1.5} key={idx} alignItems="center" sx={{ mb: 1 }}>
+                  <Grid item xs={7}>
+                    <TextField select fullWidth size="small" label="Raw Material" value={row.item}
+                      onChange={(e) => updateCopyBomRow(idx, { item: e.target.value })}>
+                      {items.filter((it) => it.category === "raw_material").map((it) => (
+                        <MenuItem key={it._id} value={it._id}>{it.name} ({it.unit})</MenuItem>
+                      ))}
+                    </TextField>
+                  </Grid>
+                  <Grid item xs={4}>
+                    <TextField fullWidth size="small" type="number" label="Qty Required"
+                      value={row.quantityRequired} onChange={(e) => updateCopyBomRow(idx, { quantityRequired: e.target.value })} />
+                  </Grid>
+                  <Grid item xs={1}>
+                    <Tooltip title={copyBomRows.length === 1 ? "Kam se kam ek component chahiye" : "Remove"}>
+                      <span>
+                        <IconButton size="small" color="error" disabled={copyBomRows.length === 1} onClick={() => removeCopyBomRow(idx)}>
+                          <DeleteIcon fontSize="small" />
+                        </IconButton>
+                      </span>
+                    </Tooltip>
+                  </Grid>
+                </Grid>
+              ))}
+            </>
+          )}
+        </DialogContent>
+        <DialogActions sx={{ px: 3, py: 1.5 }}>
+          <Button color="inherit" onClick={() => setCopyBomForItem(null)}>Cancel</Button>
+          <Button variant="contained" color="success" disableElevation disabled={copyBomSaving || !canSaveCopyBom} onClick={saveCopyBom}>
+            {copyBomSaving ? "Saving..." : "Save as this item's BOM"}
           </Button>
         </DialogActions>
       </Dialog>
