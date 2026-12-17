@@ -3,6 +3,9 @@ const mongoose = require("mongoose");
 const expenseClaimSchema = new mongoose.Schema(
   {
     salesman: { type: mongoose.Schema.Types.ObjectId, ref: "User", required: true },
+    // Which dealer this expense was incurred for (e.g. travel to visit them) - optional,
+    // since a "food"/"lodging"/"other" claim need not always tie back to one specific dealer.
+    party: { type: mongoose.Schema.Types.ObjectId, ref: "Ledger" },
     date: { type: Date, required: true, default: Date.now },
     category: { type: String, enum: ["travel", "food", "lodging", "other"], required: true },
     amount: { type: Number, required: true },

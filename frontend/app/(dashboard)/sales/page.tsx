@@ -564,10 +564,12 @@ export default function SalesPage() {
             <Typography variant="caption" color="text.secondary">Recent bills, receive payments and view payment history.</Typography>
           </Box>
         </Box>
-        <Button variant="contained" disableElevation startIcon={<AddIcon />} onClick={() => setCreateOpen(true)}
-          sx={{ bgcolor: T.greenDark, "&:hover": { bgcolor: T.greenHover }, fontWeight: 700, px: 2.5, height: 36, borderRadius: 1.5 }}>
-          New Sale Bill
-        </Button>
+        {user?.role !== "salesman" && (
+          <Button variant="contained" disableElevation startIcon={<AddIcon />} onClick={() => setCreateOpen(true)}
+            sx={{ bgcolor: T.greenDark, "&:hover": { bgcolor: T.greenHover }, fontWeight: 700, px: 2.5, height: 36, borderRadius: 1.5 }}>
+            New Sale Bill
+          </Button>
+        )}
       </Box>
 
       {/* ---------- Recent bills table ---------- */}
@@ -613,7 +615,7 @@ export default function SalesPage() {
                     <TableCell><Chip size="small" label={b.status} sx={{ ...pillSx, bgcolor: st.bg, color: st.fg, textTransform: "capitalize" }} /></TableCell>
                     <TableCell align="right" sx={{ whiteSpace: "nowrap" }}>
                       <Box display="flex" gap={0.25} justifyContent="flex-end">
-                        {b.billType === "sale_order" && (
+                        {b.billType === "sale_order" && user?.role !== "salesman" && (
                           <Tooltip title="Confirm into a real bill (posts stock and ledger)">
                             <span>
                               <IconButton size="small" sx={{ ...iconBtnSx, color: T.green }} disabled={confirmingOrderId === b._id} onClick={() => setConfirmOrderTarget(b)}>

@@ -20,6 +20,7 @@ import { useSnackbar } from "@/components/SnackbarProvider";
 // salesman's behalf, and read-only dealer oversight) - see the comments at their usage below.
 const TAB_DEFS = [
   { key: "visit", label: "Visit Logging", roles: ["super_admin", "admin", "salesman"] },
+  { key: "routePlan", label: "Route Plan", roles: ["super_admin", "admin", "salesman"] },
   { key: "dealers", label: "My Dealers", roles: ["salesman"] },
   { key: "sales", label: "My Sales", roles: ["salesman"] },
   { key: "collections", label: "Collections", roles: ["salesman"] },
@@ -46,7 +47,11 @@ interface Visit {
 }
 interface ExpenseClaim {
   _id: string; date: string; category: string; amount: number; status: string; remarks: string; receiptUrl?: string;
+  party?: { name: string };
 }
+interface RoutePlanParty { _id: string; name: string; address?: string; mobile?: string; }
+interface RoutePlanRow { _id: string; salesman?: { _id: string; name: string }; date: string; plannedParties: RoutePlanParty[]; }
+interface SalesmanOption { _id: string; name: string; email?: string; }
 interface Allocation { salesBill: { _id: string; billNumber: string } | string; amount: number; }
 interface Collection {
   _id: string; party: { name: string }; date: string; amount: number;
@@ -92,10 +97,36 @@ export default function SalesmanPage() {
   const [visitForm, setVisitForm] = useState({ party: "", collectionAmount: "0", paymentMode: "cash", remarks: "" });
   const [openInvoices, setOpenInvoices] = useState<OpenInvoice[]>([]);
   const [allocForm, setAllocForm] = useState<Record<string, string>>({}); // salesBill -> amount
-  const [claimForm, setClaimForm] = useState({ category: "travel", amount: "", remarks: "" });
+  const [claimForm, setClaimForm] = useState({ category: "travel", party: "", amount: "", remarks: "" });
   const [receiptFile, setReceiptFile] = useState<File | null>(null);
   const [saving, setSaving] = useState(false);
   const [uploading, setUploading] = useState(false);
+
+  // Route Plan - a salesman plans/sees their own; Admin/Super Admin plan one for any salesman.
+  const [routePlans, setRoutePlans] = useState<RoutePlanRow[]>([]);
+  const [routePlanLoading, setRoutePlanLoading] = useState(true);
+  const [routePlanFilterSalesman, setRoutePlanFilterSalesman] = useState("");
+  const [salesmenOptions, setSalesmenOptions] = useState<SalesmanOption[]>([]);
+  const [routePlanForm, setRoutePlanForm] = useState<{ salesman: string; date: string; plannedParties: Ledger[] }>({ salesman: "", date: "", plannedParties: [] });
+  const [routePlanSaving, setRoutePlanSaving] = useState(false);
+
+  const loadRoutePlans = async (salesmanFilter?: string) => {
+    setRoutePlanLoading(true);
+    try {
+      const res = await api.get("/salesman/route-plans", salesmanFilter ? { params: { salesman: salesmanFilter } } : undefined);
+      setRoutePlans(res.data);
+    } finally {
+      setRoutePlanLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    loadRoutePlans();
+    if (user?.role === "super_admin" || user?.role === "admin") {
+      api.get("/salesman/sample-movements/salesmen").then((res) => setSalesmenOptions(res.data));
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   // "Assign New Dealer" (My Dealers tab) - a salesman picking up an unassigned dealer
   // themselves. Moving a dealer away from its CURRENT salesman stays admin-only (Ledger
@@ -177,6 +208,30 @@ export default function SalesmanPage() {
 
   useEffect(() => { loadData(); }, []);
 
+  const handleCreateRoutePlan = async () => {
+    if (!routePlanForm.date || routePlanForm.plannedParties.length === 0) {
+      showMessage("Date and at least one dealer are required", "error");
+      return;
+    }
+    if (user?.role !== "salesman" && !routePlanForm.salesman) {
+      showMessage("Please pick a salesman", "error");
+      return;
+    }
+    setRoutePlanSaving(true);
+    try {
+      await api.post("/salesman/route-plans", {
+        ...(user?.role !== "salesman" ? { salesman: routePlanForm.salesman } : {}),
+        date: routePlanForm.date,
+        plannedParties: routePlanForm.plannedParties.map((p) => p._id),
+      });
+      showMessage("Route plan saved", "success");
+      setRoutePlanForm({ salesman: "", date: "", plannedParties: [] });
+      await loadRoutePlans(routePlanFilterSalesman || undefined);
+    } finally {
+      setRoutePlanSaving(false);
+    }
+  };
+
   // Whenever the party changes, fetch that dealer's open invoices so a collection can
   // optionally be tied to specific invoice(s) instead of only landing as an on-account amount.
   useEffect(() => {
@@ -233,11 +288,12 @@ export default function SalesmanPage() {
       await api.post("/salesman/expense-claims", {
         date: new Date().toISOString(),
         category: claimForm.category,
+        party: claimForm.party || undefined,
         amount: Number(claimForm.amount),
         remarks: claimForm.remarks,
         receiptUrl,
       });
-      setClaimForm({ category: "travel", amount: "", remarks: "" });
+      setClaimForm({ category: "travel", party: "", amount: "", remarks: "" });
       setReceiptFile(null);
       await loadData();
     } finally {
@@ -402,6 +458,88 @@ export default function SalesmanPage() {
         </>
       )}
 
+      {visibleTabs[tab]?.key === "routePlan" && (
+        <>
+          <Paper sx={{ p: 3, mb: 3 }}>
+            <Grid container spacing={2} alignItems="center">
+              {user?.role !== "salesman" && (
+                <Grid item xs={12} sm={3}>
+                  <TextField select fullWidth label="Salesman" value={routePlanForm.salesman}
+                    onChange={(e) => setRoutePlanForm({ ...routePlanForm, salesman: e.target.value })}>
+                    {salesmenOptions.map((s) => <MenuItem key={s._id} value={s._id}>{s.name}</MenuItem>)}
+                  </TextField>
+                </Grid>
+              )}
+              <Grid item xs={12} sm={3}>
+                <TextField fullWidth type="date" label="Date" InputLabelProps={{ shrink: true }} value={routePlanForm.date}
+                  onChange={(e) => setRoutePlanForm({ ...routePlanForm, date: e.target.value })} />
+              </Grid>
+              <Grid item xs={12} sm={4}>
+                <Autocomplete
+                  multiple size="small"
+                  options={visitPartyOptions}
+                  getOptionLabel={(d) => d.name}
+                  value={routePlanForm.plannedParties}
+                  onChange={(_, v) => setRoutePlanForm({ ...routePlanForm, plannedParties: v })}
+                  renderInput={(params) => <TextField {...params} label="Dealers to Visit" placeholder="Search dealers..." />}
+                />
+              </Grid>
+              <Grid item xs={12} sm={2}>
+                <Button fullWidth variant="contained" disabled={
+                  routePlanSaving || !routePlanForm.date || routePlanForm.plannedParties.length === 0 ||
+                  (user?.role !== "salesman" && !routePlanForm.salesman)
+                } onClick={handleCreateRoutePlan}>
+                  {routePlanSaving ? "Saving..." : "Save Route Plan"}
+                </Button>
+              </Grid>
+            </Grid>
+          </Paper>
+
+          {user?.role !== "salesman" && (
+            <TextField select size="small" label="Filter by Salesman" value={routePlanFilterSalesman}
+              onChange={(e) => { setRoutePlanFilterSalesman(e.target.value); loadRoutePlans(e.target.value || undefined); }}
+              sx={{ mb: 2, minWidth: 220 }}>
+              <MenuItem value="">All Salesmen</MenuItem>
+              {salesmenOptions.map((s) => <MenuItem key={s._id} value={s._id}>{s.name}</MenuItem>)}
+            </TextField>
+          )}
+
+          {routePlanLoading && routePlans.length === 0 ? (
+            <PageLoader label="Loading route plans..." />
+          ) : (
+          <TableContainer component={Paper}>
+            <Table size="small">
+              <TableHead>
+                <TableRow>
+                  {user?.role !== "salesman" && <TableCell>Salesman</TableCell>}
+                  <TableCell>Date</TableCell>
+                  <TableCell>Dealers to Visit</TableCell>
+                </TableRow>
+              </TableHead>
+              <TableBody>
+                {routePlans.map((r) => (
+                  <TableRow key={r._id} hover>
+                    {user?.role !== "salesman" && <TableCell>{r.salesman?.name || "-"}</TableCell>}
+                    <TableCell>{new Date(r.date).toLocaleDateString("en-IN")}</TableCell>
+                    <TableCell>
+                      {r.plannedParties.map((p) => (
+                        <Chip key={p._id} size="small" sx={{ mr: 0.5, mb: 0.5 }}
+                          label={`${p.name}${p.address ? ` - ${p.address}` : ""}`} />
+                      ))}
+                      {r.plannedParties.length === 0 && "-"}
+                    </TableCell>
+                  </TableRow>
+                ))}
+                {routePlans.length === 0 && (
+                  <TableRow><TableCell colSpan={user?.role !== "salesman" ? 3 : 2} align="center">No route plans yet</TableCell></TableRow>
+                )}
+              </TableBody>
+            </Table>
+          </TableContainer>
+          )}
+        </>
+      )}
+
       {visibleTabs[tab]?.key === "dealers" && (
         <>
           <Box display="flex" justifyContent="space-between" alignItems="flex-start" mb={2} gap={2}>
@@ -534,6 +672,19 @@ export default function SalesmanPage() {
           <Paper sx={{ p: 3, mb: 3 }}>
             <Grid container spacing={2} alignItems="center">
               <Grid item xs={12} sm={3}>
+                <TextField select fullWidth label="Party (optional)" value={claimForm.party}
+                  onChange={(e) => setClaimForm({ ...claimForm, party: e.target.value })}>
+                  <MenuItem value="">None</MenuItem>
+                  {visitPartyOptions.map((p) => <MenuItem key={p._id} value={p._id}>{p.name}</MenuItem>)}
+                </TextField>
+                {claimForm.party && (() => {
+                  const selected = visitPartyOptions.find((p) => p._id === claimForm.party);
+                  return selected ? (
+                    <Chip size="small" sx={{ mt: 0.5 }} label={`Outstanding ₹${(selected.currentBalance || 0).toLocaleString("en-IN")}`} />
+                  ) : null;
+                })()}
+              </Grid>
+              <Grid item xs={12} sm={2}>
                 <TextField select fullWidth label="Category" value={claimForm.category}
                   onChange={(e) => setClaimForm({ ...claimForm, category: e.target.value })}>
                   <MenuItem value="travel">Travel</MenuItem>
@@ -542,7 +693,7 @@ export default function SalesmanPage() {
                   <MenuItem value="other">Other</MenuItem>
                 </TextField>
               </Grid>
-              <Grid item xs={12} sm={3}>
+              <Grid item xs={12} sm={2}>
                 <TextField fullWidth type="number" label="Amount (₹)" value={claimForm.amount}
                   onChange={(e) => setClaimForm({ ...claimForm, amount: e.target.value })} />
               </Grid>
@@ -550,7 +701,7 @@ export default function SalesmanPage() {
                 <TextField fullWidth label="Remarks" value={claimForm.remarks}
                   onChange={(e) => setClaimForm({ ...claimForm, remarks: e.target.value })} />
               </Grid>
-              <Grid item xs={12} sm={3}>
+              <Grid item xs={12} sm={2}>
                 <Button component="label" fullWidth variant="outlined">
                   {receiptFile ? receiptFile.name.slice(0, 18) : "Attach Receipt"}
                   <input type="file" hidden accept="image/*,application/pdf"
@@ -574,6 +725,7 @@ export default function SalesmanPage() {
                 <TableRow>
                   <TableCell>Date</TableCell>
                   <TableCell>Category</TableCell>
+                  <TableCell>Party</TableCell>
                   <TableCell align="right">Amount</TableCell>
                   <TableCell>Receipt</TableCell>
                   <TableCell>Status</TableCell>
@@ -584,12 +736,13 @@ export default function SalesmanPage() {
                   <TableRow key={c._id} hover>
                     <TableCell>{new Date(c.date).toLocaleDateString("en-IN")}</TableCell>
                     <TableCell><Chip size="small" label={c.category} /></TableCell>
+                    <TableCell>{c.party?.name || "-"}</TableCell>
                     <TableCell align="right">₹{c.amount}</TableCell>
                     <TableCell>{c.receiptUrl ? <MLink href={c.receiptUrl} target="_blank" rel="noopener">View</MLink> : "-"}</TableCell>
                     <TableCell><Chip size="small" color={claimStatusColor[c.status]} label={c.status.replace("_", " ")} /></TableCell>
                   </TableRow>
                 ))}
-                {claims.length === 0 && <TableRow><TableCell colSpan={5} align="center">No claims submitted yet</TableCell></TableRow>}
+                {claims.length === 0 && <TableRow><TableCell colSpan={6} align="center">No claims submitted yet</TableCell></TableRow>}
               </TableBody>
             </Table>
           </TableContainer>

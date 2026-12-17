@@ -23,6 +23,7 @@ const createRoutePlanValidator = [
 const createExpenseClaimValidator = [
   body("category").isIn(["travel", "food", "lodging", "other"]).withMessage("Invalid expense category"),
   body("amount").isFloat({ gt: 0 }).withMessage("Amount must be greater than 0"),
+  body("party").optional({ checkFalsy: true }).isMongoId().withMessage("Invalid party"),
 ];
 
 const reviewExpenseClaimValidator = [

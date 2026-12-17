@@ -15,8 +15,15 @@ const EXPENSE_LEDGER_NAME = "Staff & Field Expenses";
 
 const createExpenseClaim = asyncHandler(async (req, res) => {
   const salesman = req.user.role === "salesman" ? req.user._id : req.body.salesman;
-  const { date, category, amount, receiptUrl, remarks } = req.body;
-  const claim = await ExpenseClaim.create({ salesman, date, category, amount, receiptUrl, remarks });
+  const { date, category, amount, receiptUrl, remarks, party } = req.body;
+  if (party) {
+    const partyDoc = await Ledger.findById(party);
+    if (!partyDoc) {
+      res.status(400);
+      throw new Error("Party not found");
+    }
+  }
+  const claim = await ExpenseClaim.create({ salesman, date, category, amount, receiptUrl, remarks, party: party || undefined });
   res.status(201).json(claim);
 });
 
@@ -28,6 +35,7 @@ const getExpenseClaims = asyncHandler(async (req, res) => {
 
   const claims = await ExpenseClaim.find(filter)
     .populate("salesman", "name")
+    .populate("party", "name")
     .populate("adminApprovedBy", "name")
     .populate("superAdminApprovedBy", "name")
     .sort({ date: -1 })
