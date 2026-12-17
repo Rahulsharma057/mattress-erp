@@ -18,7 +18,7 @@ import PageLoader from "@/components/PageLoader";
 interface Department { _id: string; name: string; }
 interface Employee {
   _id: string; name: string; designation: string; doj: string;
-  basicPay: number; department?: Department; isActive: boolean;
+  basicPay: number; overtimeRatePerHour?: number; department?: Department; isActive: boolean;
 }
 interface AdvanceTxn {
   _id: string; type: "advance" | "recovery"; amount: number; date: string; remarks?: string;
@@ -26,7 +26,7 @@ interface AdvanceTxn {
 
 const emptyForm = {
   name: "", designation: "", doj: new Date().toISOString().slice(0, 10), basicPay: "",
-  department: "", phone: "", email: "",
+  overtimeRatePerHour: "0", department: "", phone: "", email: "",
   createLogin: false, loginEmail: "", loginPassword: "", loginRole: "employee",
 };
 
@@ -75,7 +75,8 @@ export default function EmployeeMasterPage() {
     setEditingId(e._id);
     setForm({
       name: e.name, designation: e.designation || "", doj: e.doj?.slice(0, 10) || emptyForm.doj,
-      basicPay: String(e.basicPay), department: e.department?._id || "", phone: "", email: "",
+      basicPay: String(e.basicPay), overtimeRatePerHour: String(e.overtimeRatePerHour || 0),
+      department: e.department?._id || "", phone: "", email: "",
       createLogin: false, loginEmail: "", loginPassword: "", loginRole: "employee",
     });
     setOpen(true);
@@ -106,8 +107,11 @@ export default function EmployeeMasterPage() {
   const handleSave = async () => {
     setSaving(true);
     try {
-      const { createLogin, loginEmail, loginPassword, loginRole, basicPay, ...rest } = form;
-      const payload: any = { ...rest, basicPay: Number(basicPay), department: form.department || undefined };
+      const { createLogin, loginEmail, loginPassword, loginRole, basicPay, overtimeRatePerHour, ...rest } = form;
+      const payload: any = {
+        ...rest, basicPay: Number(basicPay), overtimeRatePerHour: Number(overtimeRatePerHour || 0),
+        department: form.department || undefined,
+      };
       if (editingId) {
         await api.put(`/employees/${editingId}`, payload);
         showMessage("Employee updated", "success");
@@ -262,6 +266,9 @@ export default function EmployeeMasterPage() {
             onChange={(e) => setForm({ ...form, doj: e.target.value })} />
           <TextField type="number" label="Basic Pay (monthly)" required value={form.basicPay}
             onChange={(e) => setForm({ ...form, basicPay: e.target.value })} />
+          <TextField type="number" label="Overtime Rate (₹/hour)" value={form.overtimeRatePerHour}
+            helperText="Used as the default OT rate when generating this employee's salary slip - still editable per month."
+            onChange={(e) => setForm({ ...form, overtimeRatePerHour: e.target.value })} />
           <TextField label="Phone" value={form.phone} onChange={(e) => setForm({ ...form, phone: e.target.value })} />
           <TextField label="Email" value={form.email} onChange={(e) => setForm({ ...form, email: e.target.value })} />
 

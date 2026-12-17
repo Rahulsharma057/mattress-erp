@@ -19,13 +19,16 @@ export const NAV_ITEMS: NavItem[] = [
   { label: "HSN / SAC", href: "/masters/hsn", roles: ["super_admin", "admin"], icon: "tag", group: "Masters" },
   { label: "Item", href: "/masters/item", roles: ["super_admin", "admin", "floor_manager"], icon: "inventory", group: "Masters" },
 
-  // Employees stays admin-only (pure HR CRUD). Attendance/Salary Slips also carry employee +
-  // salesman so a self-scoped user gets a sidebar link into their own self-service view -
-  // the backend already forces them to their own data regardless (see ownershipScope.js).
+  // Ordered by real-world HR step sequence, not alphabetically - set up people and their
+  // groups first, then run daily Attendance, then run month-end payroll (Salary Slips) off
+  // of it. Employees/Employee Groups stay admin-only (pure HR CRUD/management). Attendance/
+  // Salary Slips also carry employee + salesman so a self-scoped user gets a sidebar link
+  // into their own self-service view - the backend already forces them to their own data
+  // regardless (see ownershipScope.js).
   { label: "Employees", href: "/hr/employees", roles: ["super_admin", "admin"], icon: "people", group: "HR" },
+  { label: "Employee Groups", href: "/hr/employee-groups", roles: ["super_admin", "admin"], icon: "groups", group: "HR" },
   { label: "Attendance", href: "/hr/attendance", roles: ["super_admin", "admin", "floor_manager", "employee", "salesman"], icon: "checkCircle", group: "HR" },
   { label: "Salary Slips", href: "/hr/salary-slips", roles: ["super_admin", "admin", "employee", "salesman"], icon: "receipt", group: "HR" },
-  { label: "Employee Groups", href: "/hr/employee-groups", roles: ["super_admin", "admin"], icon: "groups", group: "HR" },
 
   { label: "Work Orders", href: "/production", roles: ["super_admin", "admin", "floor_manager"], icon: "factory", group: "Production" },
 

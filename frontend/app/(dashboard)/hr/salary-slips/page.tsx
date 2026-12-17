@@ -3,14 +3,15 @@
 import { useEffect, useState } from "react";
 import {
   Typography, Box, Grid, TextField, MenuItem, Button, Table, TableHead,
-  TableRow, TableCell, TableBody, Paper, TableContainer, Link as MLink, Chip,
+  TableRow, TableCell, TableBody, Paper, TableContainer, Link as MLink, Chip, Alert,
 } from "@mui/material";
 import api from "@/lib/api";
 import PageLoader from "@/components/PageLoader";
 import { useSnackbar } from "@/components/SnackbarProvider";
 import { useAuthStore } from "@/store/authStore";
 
-interface Employee { _id: string; name: string; }
+interface Employee { _id: string; name: string; overtimeRatePerHour?: number; }
+interface AttendanceSummary { totalDays: number; presentDays: number; absentDays: number; leaveDays: number; overtimeHours: number; }
 interface SalarySlipRow {
   _id: string; employee: { name: string }; month: number; year: number;
   netPay: number; pdfUrl?: string;
@@ -126,6 +127,8 @@ function AdminSalarySlipsView() {
   const [generating, setGenerating] = useState(false);
   const [loading, setLoading] = useState(true);
   const [outstanding, setOutstanding] = useState<number | null>(null);
+  const [summary, setSummary] = useState<AttendanceSummary | null>(null);
+  const [summaryLoading, setSummaryLoading] = useState(false);
 
   const loadData = async () => {
     setLoading(true);
@@ -145,7 +148,9 @@ function AdminSalarySlipsView() {
 
   // Whenever the selected employee changes, look up their current outstanding advance so the
   // Recovery Amount field can default sensibly instead of the admin having to go check the
-  // Employees > Advances dialog separately.
+  // Employees > Advances dialog separately. Also pre-fill the OT rate from that employee's
+  // own stored default (Employee.overtimeRatePerHour) - still editable below for a genuine
+  // one-off month, but this means a forgotten-rate month can no longer happen by default.
   useEffect(() => {
     if (!form.employee) { setOutstanding(null); return; }
     let cancelled = false;
@@ -155,8 +160,27 @@ function AdminSalarySlipsView() {
       setOutstanding(amount);
       setForm((f) => ({ ...f, recoveryAmount: String(amount) }));
     });
+    const emp = employees.find((e) => e._id === form.employee);
+    setForm((f) => ({ ...f, overtimeRatePerHour: String(emp?.overtimeRatePerHour || 0) }));
     return () => { cancelled = true; };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [form.employee]);
+
+  // Whenever employee/month/year changes, show that period's actual attendance - present
+  // days and overtime hours ALREADY logged - so the admin generates with eyes open instead
+  // of guessing blind. Also where the "rate is 0 but overtime hours exist" warning below is
+  // computed from.
+  useEffect(() => {
+    if (!form.employee || !form.month || !form.year) { setSummary(null); return; }
+    let cancelled = false;
+    setSummaryLoading(true);
+    api.get("/attendance/summary", { params: { employee: form.employee, month: form.month, year: form.year } })
+      .then((res) => { if (!cancelled) setSummary(res.data); })
+      .finally(() => { if (!cancelled) setSummaryLoading(false); });
+    return () => { cancelled = true; };
+  }, [form.employee, form.month, form.year]);
+
+  const forgottenOvertimeRate = !!summary && summary.overtimeHours > 0 && Number(form.overtimeRatePerHour || 0) === 0;
 
   const handleGenerate = async () => {
     setGenerating(true);
@@ -219,6 +243,28 @@ function AdminSalarySlipsView() {
             </Grid>
           )}
         </Grid>
+
+        {/* This period's actual attendance - shown BEFORE generating, not discovered after,
+            so the admin isn't setting an OT rate (or skipping it) blind. */}
+        {form.employee && (
+          summaryLoading ? (
+            <Box mt={2}><PageLoader label="Loading this period's attendance..." minHeight={60} /></Box>
+          ) : summary ? (
+            <Box mt={2} display="flex" gap={1} flexWrap="wrap" alignItems="center">
+              <Chip size="small" label={`Present: ${summary.presentDays}/${summary.totalDays} days`} />
+              <Chip size="small" label={`Absent: ${summary.absentDays}`} />
+              <Chip size="small" label={`Leave: ${summary.leaveDays}`} />
+              <Chip size="small" color={summary.overtimeHours > 0 ? "warning" : "default"}
+                label={`Overtime logged: ${summary.overtimeHours} hrs`} />
+            </Box>
+          ) : null
+        )}
+        {forgottenOvertimeRate && (
+          <Alert severity="warning" sx={{ mt: 2 }}>
+            Is employee ne is mahine {summary?.overtimeHours} overtime ghante kiye hain, par OT Rate abhi 0 hai -
+            overtime ka paisa ₹0 milega. Rate daal do agar overtime pay karna hai.
+          </Alert>
+        )}
       </Paper>
 
       {loading && slips.length === 0 ? (

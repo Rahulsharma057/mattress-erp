@@ -29,6 +29,10 @@ const employeeSchema = new mongoose.Schema(
 
     // Salary Structure
     basicPay: { type: Number, required: true, default: 0 },
+    // Default OT rate for this employee, so Salary Slip generation doesn't need it retyped
+    // from scratch every month (see salarySlipController.generateSalarySlip's caller) - still
+    // overridable per-slip for a genuine one-off month.
+    overtimeRatePerHour: { type: Number, default: 0 },
     allowanceAdvanceAllowed: { type: Boolean, default: false },
 
     // Documents (Cloudinary URLs)

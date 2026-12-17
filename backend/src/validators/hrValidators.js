@@ -4,6 +4,7 @@ const createEmployeeValidator = [
   body("name").trim().notEmpty().withMessage("Employee name is required"),
   body("doj").isISO8601().withMessage("A valid date of joining is required"),
   body("basicPay").isFloat({ gt: 0 }).withMessage("Basic pay must be greater than 0"),
+  body("overtimeRatePerHour").optional().isFloat({ min: 0 }).withMessage("Overtime rate cannot be negative"),
   body("loginEmail").if((value, { req }) => req.body.createLogin === true).isEmail().withMessage("A valid login email is required"),
   body("loginPassword").if((value, { req }) => req.body.createLogin === true).isLength({ min: 6 }).withMessage("Login password must be at least 6 characters"),
 ];

@@ -263,8 +263,8 @@ function AdminAttendanceView() {
       )}
 
       <Typography variant="body2" color="text.secondary" mt={3}>
-        Monthly summary (for salary generation) is available at <code>GET /api/attendance/summary</code> -
-        add a month-picker view here when building the Salary Slip screen.
+        Monthly summary (present days, overtime hours) feeds Salary Slip generation automatically -
+        see the Salary Slips screen, which shows this period&apos;s summary before you generate.
       </Typography>
     </>
   );

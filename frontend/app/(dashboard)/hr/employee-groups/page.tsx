@@ -102,7 +102,11 @@ export default function EmployeeGroupsPage() {
 
   return (
     <>
-      <Typography variant="h5" fontWeight={700} mb={3}>Employee Groups</Typography>
+      <Typography variant="h5" fontWeight={700} mb={0.5}>Employee Groups</Typography>
+      <Typography variant="body2" color="text.secondary" mb={3}>
+        Ye groups sirf bulk attendance marking ke liye hain - company ka official department
+        structure Employee ke &quot;Department&quot; field se set hota hai (Employees page).
+      </Typography>
 
       <Tabs value={tab} onChange={(_, v) => setTab(v)} sx={{ mb: 3 }}>
         <Tab label="Groups" />
