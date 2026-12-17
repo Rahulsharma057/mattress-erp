@@ -4,6 +4,7 @@ import { List, ListItemButton, ListItemIcon, ListItemText, Drawer, Toolbar, Box,
 import { usePathname, useRouter } from "next/navigation";
 import DashboardIcon from "@mui/icons-material/Dashboard";
 import GroupIcon from "@mui/icons-material/Group";
+import GroupsIcon from "@mui/icons-material/Groups";
 import MenuBookIcon from "@mui/icons-material/MenuBook";
 import SellIcon from "@mui/icons-material/Sell";
 import TagIcon from "@mui/icons-material/Tag";
@@ -33,6 +34,7 @@ const DRAWER_WIDTH = 250;
 const ICONS: Record<string, React.ReactElement> = {
   dashboard: <DashboardIcon fontSize="small" />,
   group: <GroupIcon fontSize="small" />,
+  groups: <GroupsIcon fontSize="small" />,
   book: <MenuBookIcon fontSize="small" />,
   tag: <TagIcon fontSize="small" />,
   inventory: <InventoryIcon fontSize="small" />,

@@ -6,11 +6,13 @@ const ATTENDANCE_PRIVILEGED_ROLES = ["super_admin", "admin", "floor_manager"];
 
 // @desc Mark/create daily attendance entry
 const markAttendance = asyncHandler(async (req, res) => {
-  const { employee, date, status, shift, checkIn, checkOut, overtimeHours } = req.body;
+  const { employee, date, status, shift, checkIn, checkOut, workingHours, overtimeHours } = req.body;
 
+  // upsert by {employee, date} - calling this again for a day already marked EDITS it in
+  // place (e.g. adding overtime hours that were only known later) rather than duplicating.
   const entry = await Attendance.findOneAndUpdate(
     { employee, date },
-    { status, shift, checkIn, checkOut, overtimeHours, markedBy: req.user._id },
+    { status, shift, checkIn, checkOut, workingHours, overtimeHours, markedBy: req.user._id },
     { new: true, upsert: true, runValidators: true }
   );
 

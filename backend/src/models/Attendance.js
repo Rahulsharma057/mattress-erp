@@ -12,7 +12,8 @@ const attendanceSchema = new mongoose.Schema(
     shift: { type: String }, // e.g. "Day", "Night"
     checkIn: { type: Date },
     checkOut: { type: Date },
-    overtimeHours: { type: Number, default: 0 },
+    workingHours: { type: Number, default: 0 }, // normal hours worked that day, separate from overtime
+    overtimeHours: { type: Number, default: 0 }, // often only known after the fact - see markAttendance's upsert, which doubles as an edit
     markedBy: { type: mongoose.Schema.Types.ObjectId, ref: "User" },
   },
   { timestamps: true }

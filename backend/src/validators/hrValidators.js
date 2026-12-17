@@ -16,6 +16,21 @@ const markAttendanceValidator = [
   body("employee").isMongoId().withMessage("A valid employee is required"),
   body("date").isISO8601().withMessage("A valid date is required"),
   body("status").isIn(["present", "absent", "half_day", "leave", "holiday"]).withMessage("Invalid attendance status"),
+  body("workingHours").optional().isFloat({ min: 0 }).withMessage("Working hours must be zero or greater"),
+  body("overtimeHours").optional().isFloat({ min: 0 }).withMessage("Overtime hours must be zero or greater"),
+];
+
+const createEmployeeGroupValidator = [
+  body("name").trim().notEmpty().withMessage("Group name is required"),
+  body("members").isArray({ min: 1 }).withMessage("Select at least one employee"),
+  body("members.*").isMongoId().withMessage("Invalid employee id in group members"),
+];
+
+const markGroupAttendanceValidator = [
+  body("date").isISO8601().withMessage("A valid date is required"),
+  body("status").isIn(["present", "absent", "half_day", "leave", "holiday"]).withMessage("Invalid attendance status"),
+  body("workingHours").optional().isFloat({ min: 0 }).withMessage("Working hours must be zero or greater"),
+  body("overtimeHours").optional().isFloat({ min: 0 }).withMessage("Overtime hours must be zero or greater"),
 ];
 
 const generateSalarySlipValidator = [
@@ -33,4 +48,5 @@ const createAdvanceValidator = [
 module.exports = {
   createEmployeeValidator, createDepartmentValidator, markAttendanceValidator,
   generateSalarySlipValidator, createAdvanceValidator,
+  createEmployeeGroupValidator, markGroupAttendanceValidator,
 };

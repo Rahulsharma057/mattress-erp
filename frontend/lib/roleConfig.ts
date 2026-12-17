@@ -25,6 +25,7 @@ export const NAV_ITEMS: NavItem[] = [
   { label: "Employees", href: "/hr/employees", roles: ["super_admin", "admin"], icon: "people", group: "HR" },
   { label: "Attendance", href: "/hr/attendance", roles: ["super_admin", "admin", "floor_manager", "employee", "salesman"], icon: "checkCircle", group: "HR" },
   { label: "Salary Slips", href: "/hr/salary-slips", roles: ["super_admin", "admin", "employee", "salesman"], icon: "receipt", group: "HR" },
+  { label: "Employee Groups", href: "/hr/employee-groups", roles: ["super_admin", "admin"], icon: "groups", group: "HR" },
 
   { label: "Work Orders", href: "/production", roles: ["super_admin", "admin", "floor_manager"], icon: "factory", group: "Production" },
 

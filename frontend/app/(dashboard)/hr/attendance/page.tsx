@@ -18,6 +18,7 @@ interface AttendanceLog {
   shift?: string;
   checkIn?: string;
   checkOut?: string;
+  workingHours?: number;
   overtimeHours: number;
 }
 
@@ -78,6 +79,7 @@ function MyAttendanceView() {
                 <TableCell>Date</TableCell>
                 <TableCell>Status</TableCell>
                 <TableCell>Shift</TableCell>
+                <TableCell align="right">Working Hours</TableCell>
                 <TableCell align="right">Overtime (hrs)</TableCell>
               </TableRow>
             </TableHead>
@@ -87,11 +89,12 @@ function MyAttendanceView() {
                   <TableCell>{new Date(l.date).toLocaleDateString("en-IN")}</TableCell>
                   <TableCell><Chip size="small" color={statusColor[l.status]} label={l.status} /></TableCell>
                   <TableCell>{l.shift || "-"}</TableCell>
+                  <TableCell align="right">{l.workingHours || 0}</TableCell>
                   <TableCell align="right">{l.overtimeHours || 0}</TableCell>
                 </TableRow>
               ))}
               {logs.length === 0 && (
-                <TableRow><TableCell colSpan={4} align="center">No attendance marked for this range yet</TableCell></TableRow>
+                <TableRow><TableCell colSpan={5} align="center">No attendance marked for this range yet</TableCell></TableRow>
               )}
             </TableBody>
           </Table>
@@ -101,19 +104,26 @@ function MyAttendanceView() {
   );
 }
 
+const emptyForm = { employee: "", date: todayStr(), status: "present", workingHours: 8, overtimeHours: 0 };
+
 function AdminAttendanceView() {
   const [employees, setEmployees] = useState<Employee[]>([]);
   const [logs, setLogs] = useState<AttendanceLog[]>([]);
-  const [form, setForm] = useState({ employee: "", date: todayStr(), status: "present", overtimeHours: 0 });
+  const [range, setRange] = useState({ from: todayStr(), to: todayStr() });
+  const [form, setForm] = useState(emptyForm);
+  // Set while editing an already-marked day - employee/date are then locked (they're the
+  // record's identity) and the Mark button becomes an Update that edits that same day in
+  // place, e.g. to add overtime hours that were only found out about later.
+  const [editingId, setEditingId] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const [loading, setLoading] = useState(true);
 
-  const loadData = async () => {
+  const loadData = async (from = range.from, to = range.to) => {
     setLoading(true);
     try {
       const [empRes, logRes] = await Promise.all([
         api.get("/employees"),
-        api.get("/attendance", { params: { from: todayStr(), to: todayStr() } }),
+        api.get("/attendance", { params: { from, to } }),
       ]);
       setEmployees(empRes.data);
       setLogs(logRes.data);
@@ -128,29 +138,47 @@ function AdminAttendanceView() {
     setSaving(true);
     try {
       await api.post("/attendance", form);
+      setEditingId(null);
+      setForm(emptyForm);
       await loadData();
     } finally {
       setSaving(false);
     }
   };
 
+  const startEdit = (log: AttendanceLog) => {
+    setEditingId(log._id);
+    setForm({
+      employee: log.employee._id, date: log.date.slice(0, 10), status: log.status,
+      workingHours: log.workingHours || 0, overtimeHours: log.overtimeHours || 0,
+    });
+  };
+
+  const cancelEdit = () => { setEditingId(null); setForm(emptyForm); };
+
   return (
     <>
       <Typography variant="h5" fontWeight={700} mb={3}>Attendance - Daily Entry</Typography>
 
       <Paper sx={{ p: 3, mb: 3 }}>
+        {editingId && (
+          <Typography variant="body2" color="warning.main" mb={2}>
+            Editing {form.employee && employees.find((e) => e._id === form.employee)?.name}&apos;s entry for{" "}
+            {new Date(form.date).toLocaleDateString("en-IN")} - change the values and Update, or Cancel.
+          </Typography>
+        )}
         <Grid container spacing={2} alignItems="center">
-          <Grid item xs={12} sm={4}>
-            <TextField select fullWidth label="Employee" value={form.employee}
+          <Grid item xs={12} sm={3}>
+            <TextField select fullWidth label="Employee" value={form.employee} disabled={!!editingId}
               onChange={(e) => setForm({ ...form, employee: e.target.value })}>
               {employees.map((e) => <MenuItem key={e._id} value={e._id}>{e.name}</MenuItem>)}
             </TextField>
           </Grid>
-          <Grid item xs={12} sm={3}>
-            <TextField type="date" fullWidth label="Date" InputLabelProps={{ shrink: true }}
+          <Grid item xs={6} sm={2}>
+            <TextField type="date" fullWidth label="Date" InputLabelProps={{ shrink: true }} disabled={!!editingId}
               value={form.date} onChange={(e) => setForm({ ...form, date: e.target.value })} />
           </Grid>
-          <Grid item xs={12} sm={3}>
+          <Grid item xs={6} sm={2}>
             <TextField select fullWidth label="Status" value={form.status}
               onChange={(e) => setForm({ ...form, status: e.target.value })}>
               <MenuItem value="present">Present</MenuItem>
@@ -160,15 +188,44 @@ function AdminAttendanceView() {
               <MenuItem value="holiday">Holiday</MenuItem>
             </TextField>
           </Grid>
-          <Grid item xs={12} sm={2}>
+          <Grid item xs={6} sm={2}>
+            <TextField type="number" fullWidth label="Working Hours" value={form.workingHours}
+              onChange={(e) => setForm({ ...form, workingHours: Number(e.target.value) })} />
+          </Grid>
+          <Grid item xs={6} sm={2}>
+            <TextField type="number" fullWidth label="Overtime (hrs)" value={form.overtimeHours}
+              onChange={(e) => setForm({ ...form, overtimeHours: Number(e.target.value) })} />
+          </Grid>
+          <Grid item xs={12} sm={1}>
             <Button fullWidth variant="contained" disabled={saving || !form.employee} onClick={handleMark}>
-              {saving ? "Saving..." : "Mark"}
+              {saving ? "..." : editingId ? "Update" : "Mark"}
             </Button>
+          </Grid>
+          {editingId && (
+            <Grid item xs={12}>
+              <Button size="small" color="inherit" onClick={cancelEdit}>Cancel edit</Button>
+            </Grid>
+          )}
+        </Grid>
+      </Paper>
+
+      <Paper sx={{ p: 2, mb: 2 }}>
+        <Grid container spacing={2} alignItems="center">
+          <Grid item xs={12} sm={4}>
+            <TextField type="date" fullWidth size="small" label="From" InputLabelProps={{ shrink: true }}
+              value={range.from} onChange={(e) => setRange({ ...range, from: e.target.value })} />
+          </Grid>
+          <Grid item xs={12} sm={4}>
+            <TextField type="date" fullWidth size="small" label="To" InputLabelProps={{ shrink: true }}
+              value={range.to} onChange={(e) => setRange({ ...range, to: e.target.value })} />
+          </Grid>
+          <Grid item xs={12} sm={4}>
+            <Button fullWidth variant="outlined" onClick={() => loadData(range.from, range.to)}>View</Button>
           </Grid>
         </Grid>
       </Paper>
 
-      <Typography variant="subtitle1" fontWeight={600} mb={1}>Today's Log</Typography>
+      <Typography variant="subtitle1" fontWeight={600} mb={1}>Log</Typography>
       {loading && logs.length === 0 ? (
         <Paper><PageLoader label="Loading attendance..." /></Paper>
       ) : (
@@ -176,21 +233,29 @@ function AdminAttendanceView() {
           <Table>
             <TableHead>
               <TableRow>
+                <TableCell>Date</TableCell>
                 <TableCell>Employee</TableCell>
                 <TableCell>Status</TableCell>
+                <TableCell align="right">Working Hours</TableCell>
                 <TableCell align="right">Overtime (hrs)</TableCell>
+                <TableCell align="right">Edit</TableCell>
               </TableRow>
             </TableHead>
             <TableBody>
               {logs.map((l) => (
                 <TableRow key={l._id} hover>
+                  <TableCell>{new Date(l.date).toLocaleDateString("en-IN")}</TableCell>
                   <TableCell>{l.employee?.name}</TableCell>
                   <TableCell><Chip size="small" color={statusColor[l.status]} label={l.status} /></TableCell>
+                  <TableCell align="right">{l.workingHours || 0}</TableCell>
                   <TableCell align="right">{l.overtimeHours || 0}</TableCell>
+                  <TableCell align="right">
+                    <Button size="small" onClick={() => startEdit(l)}>Edit</Button>
+                  </TableCell>
                 </TableRow>
               ))}
               {logs.length === 0 && (
-                <TableRow><TableCell colSpan={3} align="center">No entries marked today yet</TableCell></TableRow>
+                <TableRow><TableCell colSpan={6} align="center">No entries marked for this range yet</TableCell></TableRow>
               )}
             </TableBody>
           </Table>
