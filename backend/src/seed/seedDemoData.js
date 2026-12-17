@@ -309,7 +309,11 @@ const genBillNumber = require("../utils/generateBillNumber");
   if (!existingRoutePlan) {
     await RoutePlan.create({
       salesman: salesman._id, date: new Date(),
-      plannedParties: [ledgers["Ramesh Furniture Mart"]._id, ledgers["Sharma Bedding Store"]._id, ledgers["Delhi Foam Traders"]._id],
+      plannedParties: [
+        { party: ledgers["Ramesh Furniture Mart"]._id },
+        { party: ledgers["Sharma Bedding Store"]._id },
+        { party: ledgers["Delhi Foam Traders"]._id },
+      ],
     });
     console.log("- Route Plan created for today (3 dealers to visit)");
   }

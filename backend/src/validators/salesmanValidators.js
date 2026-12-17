@@ -20,6 +20,10 @@ const createRoutePlanValidator = [
   body("salesman").if((value, { req }) => req.user.role !== "salesman").isMongoId().withMessage("A valid salesman is required when an admin creates a route plan on their behalf"),
 ];
 
+const toggleRoutePlanStopValidator = [
+  body("visited").isBoolean().withMessage("visited must be true or false"),
+];
+
 const createExpenseClaimValidator = [
   body("category").isIn(["travel", "food", "lodging", "other"]).withMessage("Invalid expense category"),
   body("amount").isFloat({ gt: 0 }).withMessage("Amount must be greater than 0"),
@@ -30,11 +34,15 @@ const reviewExpenseClaimValidator = [
   body("status").isIn(["approved", "rejected"]).withMessage("Status must be approved or rejected"),
 ];
 
+const payExpenseClaimValidator = [
+  body("remarks").optional({ checkFalsy: true }).isString().withMessage("remarks must be text"),
+];
+
 const assignDealerValidator = [
   body("reason").trim().notEmpty().withMessage("A reason is required to assign a dealer"),
 ];
 
 module.exports = {
-  createVisitValidator, createRoutePlanValidator, createExpenseClaimValidator, reviewExpenseClaimValidator,
-  reviewCollectionValidator, assignDealerValidator,
+  createVisitValidator, createRoutePlanValidator, toggleRoutePlanStopValidator, createExpenseClaimValidator,
+  reviewExpenseClaimValidator, payExpenseClaimValidator, reviewCollectionValidator, assignDealerValidator,
 };

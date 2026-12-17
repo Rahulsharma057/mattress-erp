@@ -1,7 +1,26 @@
 const asyncHandler = require("express-async-handler");
 const Visit = require("../models/Visit");
 const Ledger = require("../models/Ledger");
+const RoutePlan = require("../models/RoutePlan");
+const { findStop, dayRangeFor } = require("../utils/routePlanStops");
 const { createCollectionForVisit, validateCollectionInput } = require("./collectionController");
+
+// A real visit against a dealer that's also a planned stop on that salesman's route plan for
+// the SAME day auto-completes that stop. Never fails visit creation if no matching plan
+// exists - this is a convenience link, not a requirement.
+const autoCompleteRoutePlanStop = async (salesman, party, visit) => {
+  const { dayStart, dayEnd } = dayRangeFor(visit.visitTime);
+  const plan = await RoutePlan.findOne({
+    salesman, date: { $gte: dayStart, $lt: dayEnd }, "plannedParties.party": party,
+  });
+  if (!plan) return;
+  const stop = findStop(plan.plannedParties, party);
+  if (!stop || stop.visited) return;
+  stop.visited = true;
+  stop.visitedAt = new Date();
+  stop.visit = visit._id;
+  await plan.save();
+};
 
 // @desc Log a field visit. If a collection amount is recorded, this only creates a
 //       PENDING_APPROVAL Collection - it does NOT touch the ledger or post any voucher.
@@ -44,6 +63,8 @@ const createVisit = asyncHandler(async (req, res) => {
     visit.collectionRecord = collection._id;
     await visit.save();
   }
+
+  await autoCompleteRoutePlanStop(salesman, party, visit);
 
   res.status(201).json(visit);
 });

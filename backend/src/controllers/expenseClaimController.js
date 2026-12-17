@@ -5,11 +5,12 @@ const Voucher = require("../models/Voucher");
 const generateBillNumber = require("../utils/generateBillNumber");
 const { applyLedgerDelta } = require("./voucherController");
 const withTransaction = require("../utils/withTransaction");
+const { computeApprovalTransition, canPayExpenseClaim } = require("../utils/expenseClaimApproval");
 
-// Default ledger names seeded by seedMasters.js - used to auto-post the payment voucher
-// once an expense claim clears final (Super Admin) approval. If a deployment has renamed
-// or removed these ledgers, the claim still gets approved - it just skips auto-posting and
-// the amount can be recorded manually via a Payment voucher on the Accounts screen instead.
+// Default ledger names seeded by seedMasters.js - used to post the payment voucher once an
+// approved expense claim is marked paid (see payExpenseClaim). If a deployment has renamed
+// or removed these ledgers, marking a claim paid fails clearly instead of silently skipping -
+// the amount can still be recorded manually via a Payment voucher on the Accounts screen.
 const CASH_LEDGER_NAME = "Cash Account";
 const EXPENSE_LEDGER_NAME = "Staff & Field Expenses";
 
@@ -38,6 +39,7 @@ const getExpenseClaims = asyncHandler(async (req, res) => {
     .populate("party", "name")
     .populate("adminApprovedBy", "name")
     .populate("superAdminApprovedBy", "name")
+    .populate("paidBy", "name")
     .sort({ date: -1 })
     .limit(500)
     .lean();
@@ -46,10 +48,15 @@ const getExpenseClaims = asyncHandler(async (req, res) => {
 
 // @desc Two-level expense claim approval:
 //   1. An Admin must approve first (pending -> admin_approved)
-//   2. A Super Admin gives the final approval (admin_approved -> approved), which auto-posts
-//      a Payment voucher (debits the expense ledger, credits Cash) so it flows straight into
-//      Accounts without a separate manual entry.
+//   2. A Super Admin gives the final approval (admin_approved -> approved)
+//   A Super Admin acting on a still-PENDING claim performs BOTH stages in this one call
+//   (stamping their own id as the admin-approver too) rather than being stuck - a super_admin
+//   outranks admin, so there is no reason they should need a separate admin-role user to
+//   touch a claim first before they can act on it themselves.
 //   Either stage can reject instead, which ends the flow regardless of the other stage.
+//   Approval no longer posts any voucher - that only happens once the claim is separately
+//   marked paid (see payExpenseClaim below), since "approved" and "actually paid out" are
+//   two different real-world events that can happen days apart.
 // @route PUT /api/salesman/expense-claims/:id/review
 // @body { status: "approved" | "rejected" }
 const reviewExpenseClaim = asyncHandler(async (req, res) => {
@@ -60,7 +67,7 @@ const reviewExpenseClaim = asyncHandler(async (req, res) => {
   }
 
   const { status } = req.body;
-  const role = req.user.role; // "admin" or "super_admin" (allowRoles already restricts to these + super_admin's implicit access)
+  const role = req.user.role; // "admin" or "super_admin" (allowRoles already restricts to these)
 
   if (status === "rejected") {
     if (claim.status === "approved" || claim.status === "rejected") {
@@ -81,65 +88,82 @@ const reviewExpenseClaim = asyncHandler(async (req, res) => {
     throw new Error("Only Admin or Super Admin can approve expense claims");
   }
 
-  if (role === "admin") {
-    if (claim.status !== "pending") {
-      res.status(400);
-      throw new Error(`This claim is at '${claim.status}' stage - only a pending claim can be admin-approved`);
-    }
-    claim.status = "admin_approved";
+  const transition = computeApprovalTransition({ role, status: claim.status });
+  if (!transition.ok) {
+    res.status(400);
+    throw new Error(transition.error);
+  }
+
+  if (transition.setAdminStage) {
     claim.adminApprovedBy = req.user._id;
     claim.adminApprovedAt = new Date();
-    await claim.save();
-    return res.json(claim);
   }
-
-  // role === "super_admin": final approval
-  if (claim.status === "pending") {
-    res.status(400);
-    throw new Error("This claim needs Admin approval first, before Super Admin can give final approval");
-  }
-  if (claim.status !== "admin_approved") {
-    res.status(400);
-    throw new Error(`This claim is already '${claim.status}' and cannot be approved again`);
-  }
-
-  claim.status = "approved";
-  claim.superAdminApprovedBy = req.user._id;
-  claim.superAdminApprovedAt = new Date();
-
-  // Auto-post a Payment voucher: debit the expense ledger, credit Cash - mirrors how a
-  // salesman's field collection auto-posts a Receipt voucher (see visitController.createVisit).
-  // Voucher + both ledger legs + the claim's own approved status commit together - a crash
-  // partway through can never leave a voucher posted without the claim marked approved.
-  const [cashLedger, expenseLedger] = await Promise.all([
-    Ledger.findOne({ name: CASH_LEDGER_NAME }),
-    Ledger.findOne({ name: EXPENSE_LEDGER_NAME }),
-  ]);
-  if (cashLedger && expenseLedger) {
-    await withTransaction(async (session) => {
-      const voucherNumber = await generateBillNumber(Voucher, "PAY", "voucherNumber");
-      const [voucher] = await Voucher.create([{
-        voucherType: "payment",
-        voucherNumber,
-        date: new Date(),
-        ledger: expenseLedger._id,
-        amount: claim.amount,
-        drCr: "debit",
-        counterLedger: cashLedger._id,
-        narration: `Expense reimbursement - ${claim.category} claim, approved`,
-        source: "expense_approval",
-        createdBy: req.user._id,
-      }], { session });
-      await applyLedgerDelta(expenseLedger._id, claim.amount, "debit", session);
-      await applyLedgerDelta(cashLedger._id, claim.amount, "credit", session);
-      claim.paymentVoucher = voucher._id;
-      await claim.save({ session });
-    });
+  if (transition.setFinalStage) {
+    claim.status = "approved";
+    claim.superAdminApprovedBy = req.user._id;
+    claim.superAdminApprovedAt = new Date();
   } else {
-    await claim.save();
+    claim.status = "admin_approved";
   }
+  await claim.save();
 
   res.json(claim);
 });
 
-module.exports = { createExpenseClaim, getExpenseClaims, reviewExpenseClaim };
+// @desc Mark an already-approved expense claim as actually paid out - this is what posts
+//       the Payment voucher (debits the expense ledger, credits Cash), separately and
+//       possibly days after approval. Mirrors how a salesman's field collection posts a
+//       Receipt voucher (see visitController.createVisit / collectionController.
+//       reviewCollection) - voucher + both ledger legs + the claim's own paid stamp commit
+//       together, so a crash partway through can never leave one without the other.
+// @route PUT /api/salesman/expense-claims/:id/pay
+// @body { remarks? }
+const payExpenseClaim = asyncHandler(async (req, res) => {
+  const claim = await ExpenseClaim.findById(req.params.id);
+  if (!claim) {
+    res.status(404);
+    throw new Error("Expense claim not found");
+  }
+  const eligibility = canPayExpenseClaim({ status: claim.status, paymentVoucher: claim.paymentVoucher });
+  if (!eligibility.ok) {
+    res.status(400);
+    throw new Error(eligibility.error);
+  }
+
+  const { remarks } = req.body;
+  const [cashLedger, expenseLedger] = await Promise.all([
+    Ledger.findOne({ name: CASH_LEDGER_NAME }),
+    Ledger.findOne({ name: EXPENSE_LEDGER_NAME }),
+  ]);
+  if (!cashLedger || !expenseLedger) {
+    res.status(500);
+    throw new Error(`Cannot record payment: "${CASH_LEDGER_NAME}" or "${EXPENSE_LEDGER_NAME}" ledger is not set up. Run the masters seed or create them under Ledger master first.`);
+  }
+
+  await withTransaction(async (session) => {
+    const voucherNumber = await generateBillNumber(Voucher, "PAY", "voucherNumber");
+    const [voucher] = await Voucher.create([{
+      voucherType: "payment",
+      voucherNumber,
+      date: new Date(),
+      ledger: expenseLedger._id,
+      amount: claim.amount,
+      drCr: "debit",
+      counterLedger: cashLedger._id,
+      narration: `Expense reimbursement - ${claim.category} claim, paid${remarks ? ` (${remarks})` : ""}`,
+      source: "expense_approval",
+      createdBy: req.user._id,
+    }], { session });
+    await applyLedgerDelta(expenseLedger._id, claim.amount, "debit", session);
+    await applyLedgerDelta(cashLedger._id, claim.amount, "credit", session);
+    claim.paymentVoucher = voucher._id;
+    claim.paidBy = req.user._id;
+    claim.paidAt = new Date();
+    claim.paymentRemarks = remarks || undefined;
+    await claim.save({ session });
+  });
+
+  res.json(claim);
+});
+
+module.exports = { createExpenseClaim, getExpenseClaims, reviewExpenseClaim, payExpenseClaim };

@@ -4,10 +4,12 @@ import { useEffect, useState } from "react";
 import {
   Typography, Box, Grid, TextField, MenuItem, Button, Table, TableHead,
   TableRow, TableCell, TableBody, Paper, TableContainer, Chip, Tabs, Tab, Link as MLink, Divider,
-  Dialog, DialogTitle, DialogContent, DialogActions, InputAdornment, IconButton, Autocomplete,
+  Dialog, DialogTitle, DialogContent, DialogActions, InputAdornment, IconButton, Autocomplete, Tooltip,
 } from "@mui/material";
 import SearchIcon from "@mui/icons-material/Search";
 import VisibilityIcon from "@mui/icons-material/Visibility";
+import CheckCircleIcon from "@mui/icons-material/CheckCircle";
+import RadioButtonUncheckedIcon from "@mui/icons-material/RadioButtonUnchecked";
 import api from "@/lib/api";
 import { useAuthStore } from "@/store/authStore";
 import PageLoader from "@/components/PageLoader";
@@ -50,7 +52,11 @@ interface ExpenseClaim {
   party?: { name: string };
 }
 interface RoutePlanParty { _id: string; name: string; address?: string; mobile?: string; }
-interface RoutePlanRow { _id: string; salesman?: { _id: string; name: string }; date: string; plannedParties: RoutePlanParty[]; }
+interface RoutePlanStop {
+  party: RoutePlanParty; visited: boolean; visitedAt?: string;
+  visit?: { remarks?: string; collectionAmount?: number; visitTime?: string };
+}
+interface RoutePlanRow { _id: string; salesman?: { _id: string; name: string }; date: string; plannedParties: RoutePlanStop[]; }
 interface SalesmanOption { _id: string; name: string; email?: string; }
 interface Allocation { salesBill: { _id: string; billNumber: string } | string; amount: number; }
 interface Collection {
@@ -109,6 +115,7 @@ export default function SalesmanPage() {
   const [salesmenOptions, setSalesmenOptions] = useState<SalesmanOption[]>([]);
   const [routePlanForm, setRoutePlanForm] = useState<{ salesman: string; date: string; plannedParties: Ledger[] }>({ salesman: "", date: "", plannedParties: [] });
   const [routePlanSaving, setRoutePlanSaving] = useState(false);
+  const [stopBusyKey, setStopBusyKey] = useState<string | null>(null);
 
   const loadRoutePlans = async (salesmanFilter?: string) => {
     setRoutePlanLoading(true);
@@ -229,6 +236,19 @@ export default function SalesmanPage() {
       await loadRoutePlans(routePlanFilterSalesman || undefined);
     } finally {
       setRoutePlanSaving(false);
+    }
+  };
+
+  const toggleRouteStop = async (planId: string, partyId: string, visited: boolean) => {
+    const key = `${planId}:${partyId}`;
+    setStopBusyKey(key);
+    try {
+      await api.put(`/salesman/route-plans/${planId}/stops/${partyId}`, { visited });
+      await loadRoutePlans(routePlanFilterSalesman || undefined);
+    } catch {
+      showMessage("Could not update this stop", "error");
+    } finally {
+      setStopBusyKey(null);
     }
   };
 
@@ -513,25 +533,49 @@ export default function SalesmanPage() {
                 <TableRow>
                   {user?.role !== "salesman" && <TableCell>Salesman</TableCell>}
                   <TableCell>Date</TableCell>
-                  <TableCell>Dealers to Visit</TableCell>
+                  <TableCell>Dealers to Visit (tap to mark visited)</TableCell>
+                  <TableCell align="center">Progress</TableCell>
                 </TableRow>
               </TableHead>
               <TableBody>
-                {routePlans.map((r) => (
+                {routePlans.map((r) => {
+                  const visitedCount = r.plannedParties.filter((s) => s.visited).length;
+                  const total = r.plannedParties.length;
+                  return (
                   <TableRow key={r._id} hover>
                     {user?.role !== "salesman" && <TableCell>{r.salesman?.name || "-"}</TableCell>}
                     <TableCell>{new Date(r.date).toLocaleDateString("en-IN")}</TableCell>
                     <TableCell>
-                      {r.plannedParties.map((p) => (
-                        <Chip key={p._id} size="small" sx={{ mr: 0.5, mb: 0.5 }}
-                          label={`${p.name}${p.address ? ` - ${p.address}` : ""}`} />
-                      ))}
-                      {r.plannedParties.length === 0 && "-"}
+                      {r.plannedParties.map((stop) => {
+                        const key = `${r._id}:${stop.party._id}`;
+                        const tooltip = stop.visit
+                          ? `Visited${stop.visit.visitTime ? " at " + new Date(stop.visit.visitTime).toLocaleString("en-IN") : ""}${stop.visit.remarks ? " - " + stop.visit.remarks : ""}${stop.visit.collectionAmount ? ` - Rs.${stop.visit.collectionAmount} collected` : ""}`
+                          : stop.visited
+                          ? "Marked visited"
+                          : "Not visited yet - click to mark visited";
+                        return (
+                          <Tooltip key={stop.party._id} title={tooltip}>
+                            <Chip
+                              size="small"
+                              sx={{ mr: 0.5, mb: 0.5, cursor: "pointer" }}
+                              color={stop.visited ? "success" : "default"}
+                              variant={stop.visited ? "filled" : "outlined"}
+                              icon={stop.visited ? <CheckCircleIcon /> : <RadioButtonUncheckedIcon />}
+                              disabled={stopBusyKey === key}
+                              onClick={() => toggleRouteStop(r._id, stop.party._id, !stop.visited)}
+                              label={`${stop.party.name}${stop.party.address ? ` - ${stop.party.address}` : ""}`}
+                            />
+                          </Tooltip>
+                        );
+                      })}
+                      {total === 0 && "-"}
                     </TableCell>
+                    <TableCell align="center">{total > 0 ? `${visitedCount}/${total} visited` : "-"}</TableCell>
                   </TableRow>
-                ))}
+                  );
+                })}
                 {routePlans.length === 0 && (
-                  <TableRow><TableCell colSpan={user?.role !== "salesman" ? 3 : 2} align="center">No route plans yet</TableCell></TableRow>
+                  <TableRow><TableCell colSpan={user?.role !== "salesman" ? 4 : 3} align="center">No route plans yet</TableCell></TableRow>
                 )}
               </TableBody>
             </Table>

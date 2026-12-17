@@ -27,9 +27,14 @@ const expenseClaimSchema = new mongoose.Schema(
     rejectedAt: { type: Date },
     rejectionStage: { type: String, enum: ["admin", "super_admin"] },
 
-    // Set once fully approved and paid out via a Payment voucher (Cash/Bank credited,
-    // Staff & Field Expenses debited) - see expenseClaimController.reviewExpenseClaim.
+    // Payment is a separate, later step from approval (an approved claim may sit unpaid for
+    // days before cash actually changes hands) - set only once an Admin/Super Admin marks it
+    // paid via expenseClaimController.payExpenseClaim, which is what actually posts the
+    // Payment voucher (Cash/Bank credited, Staff & Field Expenses debited).
     paymentVoucher: { type: mongoose.Schema.Types.ObjectId, ref: "Voucher" },
+    paidBy: { type: mongoose.Schema.Types.ObjectId, ref: "User" },
+    paidAt: { type: Date },
+    paymentRemarks: { type: String },
   },
   { timestamps: true }
 );

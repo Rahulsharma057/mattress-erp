@@ -3,7 +3,7 @@
 import { useEffect, useState } from "react";
 import {
   Typography, Box, Table, TableHead, TableRow, TableCell, TableBody,
-  Paper, TableContainer, Chip, Button, TextField,
+  Paper, TableContainer, Chip, Button, TextField, MenuItem,
 } from "@mui/material";
 import api from "@/lib/api";
 import PageLoader from "@/components/PageLoader";
@@ -12,7 +12,7 @@ interface Allocation { salesBill: { _id: string; billNumber: string } | string; 
 interface Collection {
   _id: string;
   party: { name: string; dealerCode?: string };
-  salesman: { name: string };
+  salesman: { _id: string; name: string };
   date: string;
   amount: number;
   paymentMode: string;
@@ -44,6 +44,8 @@ export default function CollectionApprovalsPage() {
   const [busyId, setBusyId] = useState<string | null>(null);
   const [reasonDraft, setReasonDraft] = useState<Record<string, string>>({});
   const [loading, setLoading] = useState(true);
+  const [salesmanFilter, setSalesmanFilter] = useState("");
+  const [decidedStatusFilter, setDecidedStatusFilter] = useState("");
 
   const loadData = async () => {
     setLoading(true);
@@ -68,8 +70,16 @@ export default function CollectionApprovalsPage() {
     }
   };
 
-  const pending = collections.filter((c) => c.status === "pending_approval");
-  const decided = collections.filter((c) => c.status !== "pending_approval");
+  const salesmenOptions = Array.from(
+    new Map(collections.filter((c) => c.salesman?._id).map((c) => [c.salesman._id, c.salesman])).values()
+  );
+
+  const bySalesman = (c: Collection) => !salesmanFilter || c.salesman?._id === salesmanFilter;
+
+  const pending = collections.filter((c) => c.status === "pending_approval" && bySalesman(c));
+  const decided = collections.filter(
+    (c) => c.status !== "pending_approval" && bySalesman(c) && (!decidedStatusFilter || c.status === decidedStatusFilter)
+  );
 
   return (
     <>
@@ -79,6 +89,20 @@ export default function CollectionApprovalsPage() {
         exactly one Receipt voucher (settlement ledger Dr, dealer ledger Cr) and reduces the
         dealer&apos;s outstanding. Rejecting never touches the ledger.
       </Typography>
+
+      <Box display="flex" gap={2} mb={2} flexWrap="wrap">
+        <TextField select size="small" label="Salesman" value={salesmanFilter}
+          onChange={(e) => setSalesmanFilter(e.target.value)} sx={{ minWidth: 180 }}>
+          <MenuItem value="">All Salesmen</MenuItem>
+          {salesmenOptions.map((s) => <MenuItem key={s._id} value={s._id}>{s.name}</MenuItem>)}
+        </TextField>
+        <TextField select size="small" label="Decided Status" value={decidedStatusFilter}
+          onChange={(e) => setDecidedStatusFilter(e.target.value)} sx={{ minWidth: 160 }}>
+          <MenuItem value="">All (Decided)</MenuItem>
+          <MenuItem value="approved">Approved</MenuItem>
+          <MenuItem value="rejected">Rejected</MenuItem>
+        </TextField>
+      </Box>
 
       {loading && collections.length === 0 ? (
         <Paper><PageLoader label="Loading collections..." /></Paper>
