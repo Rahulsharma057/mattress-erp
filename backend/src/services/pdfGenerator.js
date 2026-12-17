@@ -1309,124 +1309,140 @@ const generateGatePassPDF = async (dispatch, bill, company) => {
     const halfHeight = (pageBottom - pageTop - cutZoneHeight) / 2;
 
     const drawCopy = (y0, copyLabel) => {
-      let y = y0 + 4;
+      const cardTop = y0 + 4;
+      let y = cardTop + 10;
 
       // ---- Header: logo + company name/address, copy badge top-right ----
-      const logoSize = 36;
+      const logoSize = 38;
       if (logoBuffer) {
-        try { doc.image(logoBuffer, left, y, { fit: [logoSize, logoSize] }); } catch (e) { /* text-only header on any decode failure */ }
+        try { doc.image(logoBuffer, left + 8, y, { fit: [logoSize, logoSize] }); } catch (e) { /* text-only header on any decode failure */ }
       }
-      const textX = logoBuffer ? left + logoSize + 10 : left;
-      const textWidth = pageWidth - (textX - left) - 100;
-      doc.fontSize(14).font("Helvetica-Bold").fillColor(GREEN).text(company?.name || "Company", textX, y, { width: textWidth });
-      let metaY = doc.y;
+      const textX = logoBuffer ? left + 8 + logoSize + 10 : left + 8;
+      const textWidth = pageWidth - (textX - left) - 110;
+      doc.fontSize(15).font("Helvetica-Bold").fillColor(GREEN).text(company?.name || "Company", textX, y, { width: textWidth });
+      let metaY = doc.y + 1;
       const addrParts = [company?.addressLine1, company?.addressLine2].filter(Boolean).join(", ");
       if (addrParts) {
-        doc.fontSize(8).font("Helvetica").fillColor(GRAY).text(addrParts, textX, metaY, { width: textWidth });
+        doc.fontSize(8.5).font("Helvetica").fillColor(GRAY).text(addrParts, textX, metaY, { width: textWidth });
         metaY = doc.y;
       }
-      const contactParts = [company?.gstin && `GSTIN: ${company.gstin}`, company?.phone && `Ph: ${company.phone}`].filter(Boolean).join("   ");
+      const contactParts = [company?.gstin && `GSTIN: ${company.gstin}`, company?.phone && `Ph: ${company.phone}`].filter(Boolean).join("     ");
       if (contactParts) {
-        doc.fontSize(8).fillColor(GRAY).text(contactParts, textX, metaY, { width: textWidth });
+        doc.fontSize(8.5).fillColor(GRAY).text(contactParts, textX, metaY, { width: textWidth });
         metaY = doc.y;
       }
 
-      const badgeW = 90, badgeH = 18;
-      doc.roundedRect(right - badgeW, y, badgeW, badgeH, 3).fill(GOLD_LIGHT);
-      doc.fontSize(8.5).font("Helvetica-Bold").fillColor(GOLD_TEXT).text(copyLabel, right - badgeW, y + 5, { width: badgeW, align: "center" });
+      const badgeW = 96, badgeH = 20;
+      doc.roundedRect(right - 8 - badgeW, y, badgeW, badgeH, 3).fill(GOLD_LIGHT);
+      doc.fontSize(9.5).font("Helvetica-Bold").fillColor(GOLD_TEXT).text(copyLabel, right - 8 - badgeW, y + 6, { width: badgeW, align: "center" });
       doc.fillColor("black");
 
-      y = Math.max(metaY, y + logoSize, y + badgeH) + 10;
+      y = Math.max(metaY, y + logoSize, y + badgeH) + 16;
 
       // ---- Title banner ----
-      const bannerH = 20;
-      doc.roundedRect(left, y, pageWidth, bannerH, 3).fill(GREEN);
-      doc.fontSize(12).font("Helvetica-Bold").fillColor("white").text("MATERIAL OUT GATE PASS", left, y + 5, { width: pageWidth, align: "center" });
+      const bannerH = 23;
+      doc.roundedRect(left + 8, y, pageWidth - 16, bannerH, 3).fill(GREEN);
+      doc.fontSize(13).font("Helvetica-Bold").fillColor("white").text("MATERIAL OUT GATE PASS", left + 8, y + 6, { width: pageWidth - 16, align: "center" });
       doc.fillColor("black");
-      y += bannerH + 10;
+      y += bannerH + 16;
 
       // ---- Gate Pass No / Date / Party ----
-      doc.fontSize(9.5).font("Helvetica-Bold").text("Gate Pass No: ", left, y, { continued: true }).font("Helvetica").text(gatePassNo);
-      doc.font("Helvetica-Bold").text("Date: ", right - 140, y, { continued: true }).font("Helvetica").text(dateStr);
-      y = doc.y + 5;
+      doc.fontSize(10).font("Helvetica-Bold").text("Gate Pass No: ", left + 8, y, { continued: true }).font("Helvetica").text(gatePassNo);
+      doc.font("Helvetica-Bold").text("Date: ", right - 8 - 150, y, { continued: true }).font("Helvetica").text(dateStr);
+      y = doc.y + 7;
 
-      doc.font("Helvetica-Bold").text("Party Name: ", left, y, { continued: true }).font("Helvetica").text(partyName);
-      y = doc.y + 9;
+      doc.font("Helvetica-Bold").text("Party Name: ", left + 8, y, { continued: true }).font("Helvetica").text(partyName);
+      y = doc.y + 14;
 
       // ---- Dispatch Details banner ----
-      doc.roundedRect(left, y, pageWidth, 17, 3).fill(GREEN);
-      doc.fontSize(9.5).font("Helvetica-Bold").fillColor("white").text("DISPATCH DETAILS", left, y + 4, { width: pageWidth, align: "center" });
+      doc.roundedRect(left + 8, y, pageWidth - 16, 20, 3).fill(GREEN);
+      doc.fontSize(10).font("Helvetica-Bold").fillColor("white").text("DISPATCH DETAILS", left + 8, y + 5.5, { width: pageWidth - 16, align: "center" });
       doc.fillColor("black");
-      y += 17 + 8;
+      y += 20 + 12;
 
       // ---- Details box: left = item/size/qty table, right = transport + purpose ----
       const boxTop = y;
-      const colGap = 16;
-      const leftColW = pageWidth * 0.56 - colGap / 2;
-      const rightColX = left + leftColW + colGap;
-      const rightColW = pageWidth - leftColW - colGap;
+      const boxPadX = 10;
+      const colGap = 18;
+      const leftColW = (pageWidth - 16 - 2 * boxPadX) * 0.54 - colGap / 2;
+      const rightColX = left + 8 + boxPadX + leftColW + colGap;
+      const rightColW = (pageWidth - 16 - 2 * boxPadX) - leftColW - colGap;
+      const colLeftX = left + 8 + boxPadX;
 
       let ly = boxTop;
-      doc.fontSize(8.5).font("Helvetica-Bold").fillColor(GRAY);
-      doc.text("Item", left, ly, { width: leftColW * 0.52 });
-      doc.text("Size", left + leftColW * 0.52, ly, { width: leftColW * 0.26 });
-      doc.text("Qty", left + leftColW * 0.78, ly, { width: leftColW * 0.22, align: "right" });
-      ly += 12;
-      doc.moveTo(left, ly - 2).lineTo(left + leftColW, ly - 2).strokeColor(BORDER).lineWidth(0.6).stroke();
+      doc.fontSize(9).font("Helvetica-Bold").fillColor(GRAY);
+      doc.text("Item", colLeftX, ly, { width: leftColW * 0.5 });
+      doc.text("Size", colLeftX + leftColW * 0.5, ly, { width: leftColW * 0.26 });
+      doc.text("Qty", colLeftX + leftColW * 0.76, ly, { width: leftColW * 0.24, align: "right" });
+      ly += 14;
+      doc.moveTo(colLeftX, ly - 3).lineTo(colLeftX + leftColW, ly - 3).strokeColor(BORDER).lineWidth(0.6).stroke();
       doc.fillColor("black").font("Helvetica");
 
-      const maxRows = 4;
+      const maxRows = 5;
       lines.slice(0, maxRows).forEach((lineItem) => {
         const sizeLabel = lineItem.variant && !lineItem.variant.isUnspecified ? lineItem.variant.sizeLabel : "-";
-        doc.fontSize(8.5);
-        doc.text(lineItem.item?.name || "-", left, ly, { width: leftColW * 0.52 });
-        doc.text(sizeLabel, left + leftColW * 0.52, ly, { width: leftColW * 0.26 });
-        doc.text(`${lineItem.quantity || 0}`, left + leftColW * 0.78, ly, { width: leftColW * 0.22, align: "right" });
-        ly += 13;
+        doc.fontSize(9);
+        doc.text(lineItem.item?.name || "-", colLeftX, ly, { width: leftColW * 0.5 });
+        doc.text(sizeLabel, colLeftX + leftColW * 0.5, ly, { width: leftColW * 0.26 });
+        doc.text(`${lineItem.quantity || 0}`, colLeftX + leftColW * 0.76, ly, { width: leftColW * 0.24, align: "right" });
+        ly += 15;
       });
       if (lines.length > maxRows) {
-        doc.fontSize(8).fillColor(GRAY).text(`+ ${lines.length - maxRows} more item(s)`, left, ly, { width: leftColW });
+        doc.fontSize(8.5).fillColor(GRAY).text(`+ ${lines.length - maxRows} more item(s)`, colLeftX, ly, { width: leftColW });
         doc.fillColor("black");
-        ly += 13;
+        ly += 15;
       }
       if (lines.length === 0) {
-        doc.fontSize(8.5).fillColor(GRAY).text("No items recorded", left, ly, { width: leftColW });
+        doc.fontSize(9).fillColor(GRAY).text("No items recorded", colLeftX, ly, { width: leftColW });
         doc.fillColor("black");
-        ly += 13;
+        ly += 15;
       }
-      ly += 2;
-      doc.fontSize(8.5).font("Helvetica-Bold").text("Total Qty: ", left, ly, { continued: true }).font("Helvetica").text(`${totalQty}`);
+      ly += 4;
+      doc.moveTo(colLeftX, ly - 2).lineTo(colLeftX + leftColW, ly - 2).strokeColor(BORDER).lineWidth(0.6).stroke();
+      ly += 6;
+      doc.fontSize(9.5).font("Helvetica-Bold").text("Total Qty: ", colLeftX, ly, { continued: true }).font("Helvetica").text(`${totalQty}`);
       ly = doc.y;
 
       let ry = boxTop;
       const rightField = (label, value) => {
-        doc.fontSize(8.5).font("Helvetica-Bold").text(`${label}: `, rightColX, ry, { width: rightColW, continued: true })
+        doc.fontSize(9).font("Helvetica-Bold").text(`${label}: `, rightColX, ry, { width: rightColW, continued: true })
           .font("Helvetica").text(value || "-", { width: rightColW });
-        ry = doc.y + 4;
+        ry = doc.y + 6;
       };
       rightField("Vehicle No", dispatch.transport?.vehicleNumber);
+      rightField("Transporter", dispatch.transport?.transporterName);
       rightField("Driver Name", dispatch.transport?.driverName);
       rightField("Driver Mobile", dispatch.transport?.driverPhone);
+      if (dispatch.transport?.ewayBillNumber) rightField("E-Way Bill No", dispatch.transport.ewayBillNumber);
       rightField("Purpose", purposeLabel);
 
-      const boxBottom = Math.max(ly, ry) + 8;
-      doc.roundedRect(left - 4, boxTop - 6, pageWidth + 8, boxBottom - boxTop + 6, 3).strokeColor(BORDER).lineWidth(0.8).stroke();
+      const boxBottom = Math.max(ly, ry) + 12;
+      doc.roundedRect(left + 8, boxTop - 8, pageWidth - 16, boxBottom - boxTop + 10, 3).strokeColor(BORDER).lineWidth(0.8).stroke();
       doc.strokeColor("black").lineWidth(1);
+      y = boxBottom + 16;
 
-      // ---- Signatures - anchored near the bottom of this copy's half (not right under the
-      // box), so each copy visually fills its half the way a real printed gate pass would,
-      // rather than leaving the lower half of the page empty. Falls back to right under the
-      // box on the rare case the content above ran long enough to reach that point anyway.
-      const sigY = Math.max(boxBottom + 20, y0 + halfHeight - 34);
+      // ---- Declaration line ----
+      doc.fontSize(8.5).font("Helvetica-Oblique").fillColor(GRAY)
+        .text("Goods dispatched as per the details mentioned above, subject to verification at the time of receipt.", left + 8, y, { width: pageWidth - 16 });
+      doc.fillColor("black").font("Helvetica");
+      y = doc.y + 20;
+
+      // ---- Signatures ----
+      const sigY = Math.min(y, y0 + halfHeight - 28);
       const sigLabels = copyLabel === "OFFICE COPY"
         ? ["Prepared By", "Checked By", "Authorized Signatory"]
         : ["Authorized Signatory", "Receiver's Signature"];
-      const sigW = pageWidth / sigLabels.length - 14;
+      const sigGap = 18;
+      const sigW = (pageWidth - 16 - (sigLabels.length - 1) * sigGap) / sigLabels.length;
       sigLabels.forEach((lbl, i) => {
-        const x = left + i * (sigW + 14);
+        const x = left + 8 + i * (sigW + sigGap);
         doc.moveTo(x, sigY).lineTo(x + sigW, sigY).strokeColor("#999").lineWidth(0.7).stroke();
-        doc.fontSize(8).font("Helvetica").fillColor("black").text(lbl, x, sigY + 3, { width: sigW, align: "center" });
+        doc.fontSize(8.5).font("Helvetica").fillColor("black").text(lbl, x, sigY + 4, { width: sigW, align: "center" });
       });
+
+      // ---- Outer card border for this copy ----
+      doc.roundedRect(left, cardTop, pageWidth, halfHeight - 6, 4).strokeColor(BORDER).lineWidth(1).stroke();
+      doc.strokeColor("black").lineWidth(1);
     };
 
     drawCopy(pageTop, "OFFICE COPY");
