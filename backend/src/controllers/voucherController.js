@@ -153,6 +153,10 @@ const getVouchers = asyncHandler(async (req, res) => {
   // either side, the same way getLedgerTransactions/getLedgerStatement already do.
   if (req.query.ledger) filter.$or = [{ ledger: req.query.ledger }, { counterLedger: req.query.ledger }];
   if (req.query.voucherType) filter.voucherType = req.query.voucherType;
+  // Lets a Sale/Purchase Return dialog ask "what's already been returned against THIS bill"
+  // (see creditDebitNoteController.assertWithinReturnableQuantity, which already enforces this
+  // server-side) without pulling every credit/debit note ever posted just to filter client-side.
+  if (req.query.referenceBill) filter.referenceBill = req.query.referenceBill;
   if (req.query.from || req.query.to) {
     filter.date = {};
     if (req.query.from) filter.date.$gte = new Date(req.query.from);

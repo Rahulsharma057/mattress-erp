@@ -17,6 +17,7 @@ import AddIcon from "@mui/icons-material/Add";
 import CloseIcon from "@mui/icons-material/Close";
 import ReceiptLongIcon from "@mui/icons-material/ReceiptLong";
 import VisibilityOutlinedIcon from "@mui/icons-material/VisibilityOutlined";
+import AssignmentReturnOutlinedIcon from "@mui/icons-material/AssignmentReturnOutlined";
 import api from "@/lib/api";
 import { useAuthStore } from "@/store/authStore";
 import ConfirmDialog from "@/components/ConfirmDialog";
@@ -47,8 +48,18 @@ interface PaymentRecord { _id: string; voucherNumber: string; date: string; amou
 // used only by the "View Invoice" dialog below. Distinct from SalesBillRow (the list row).
 interface InvoiceLine {
   item?: { _id: string; name: string; unit: string; productCode?: string; hsn?: { code: string; shortName?: string } };
-  variant?: { sizeLabel: string; isUnspecified?: boolean };
+  variant?: { _id: string; sizeLabel: string; isUnspecified?: boolean };
   quantity: number; rate: number; sgst: number; cgst: number; igst: number; amount: number;
+}
+
+// One line of a Sale Return dialog - "how much of this exact billed line is still returnable".
+// billedQty/alreadyReturned/rate/gst all come straight off the real bill + its prior credit
+// notes (see openSaleReturn) - never guessed, so the max a user can type here can never be
+// more than the backend's own assertWithinReturnableQuantity would allow.
+interface ReturnableLine {
+  item: string; itemName: string; unit: string;
+  variant?: string; variantLabel: string;
+  billedQty: number; alreadyReturned: number; rate: number; sgst: number; cgst: number; igst: number;
 }
 interface SalesBillDetail {
   _id: string; billNumber: string; billType: string; date: string; status: string; totalAmount: number;
@@ -223,6 +234,102 @@ export default function SalesPage() {
       window.open(blobUrl, "_blank");
     } finally {
       setInvoiceDownloading(false);
+    }
+  };
+
+  // ---------- Sale Return (Credit Note against this exact bill) ----------
+  // A customer return always ties back to THIS bill (salesBillRef) so the backend can bound it
+  // against what was actually billed (see creditDebitNoteController.createCreditNote /
+  // assertWithinReturnableQuantity) - never a standalone note with no bill reference, which is
+  // what the generic Accounts > Credit/Debit Notes tab is for instead.
+  const [returnTarget, setReturnTarget] = useState<SalesBillRow | null>(null);
+  const [returnLines, setReturnLines] = useState<ReturnableLine[]>([]);
+  const [returnQty, setReturnQty] = useState<Record<number, string>>({});
+  const [returnRemarks, setReturnRemarks] = useState("");
+  const [returnLoading, setReturnLoading] = useState(false);
+  const [returnSaving, setReturnSaving] = useState(false);
+  const [confirmReturnOpen, setConfirmReturnOpen] = useState(false);
+  const [returnResult, setReturnResult] = useState<{ voucherNumber: string; amount: number; party: string } | null>(null);
+
+  const returnRemaining = (l: ReturnableLine) => Math.max(0, l.billedQty - l.alreadyReturned);
+  const returnGstPercent = (l: ReturnableLine) => (l.igst > 0 ? l.igst : (l.sgst || 0) + (l.cgst || 0));
+  const returnLineAmount = (l: ReturnableLine, qty: number) => {
+    const base = qty * l.rate;
+    return Math.round(base + (base * returnGstPercent(l)) / 100);
+  };
+  const returnTotal = returnLines.reduce((sum, l, idx) => sum + returnLineAmount(l, Number(returnQty[idx] || 0)), 0);
+  const canSubmitReturn = returnLines.some((_, idx) => Number(returnQty[idx] || 0) > 0);
+
+  const openSaleReturn = async (bill: SalesBillRow) => {
+    setReturnTarget(bill);
+    setReturnLines([]); setReturnQty({}); setReturnRemarks(""); setReturnResult(null);
+    setReturnLoading(true);
+    try {
+      const [billRes, notesRes] = await Promise.all([
+        api.get(`/sales/${bill._id}`),
+        api.get("/accounts", { params: { voucherType: "credit_note", referenceBill: bill._id } }),
+      ]);
+      const detail = billRes.data as SalesBillDetail;
+
+      // Sum every prior (non-cancelled) credit note's lines against this bill, by the exact
+      // same item+variant key the backend uses - a credit note's own `items` are stored raw
+      // (never populated by getVouchers), so item/variant may already be plain id strings.
+      const already: Record<string, number> = {};
+      (notesRes.data as { items?: { item: any; variant?: any; quantity: number }[] }[]).forEach((note) => {
+        (note.items || []).forEach((l) => {
+          const itemId = l.item && typeof l.item === "object" ? l.item._id : l.item;
+          const variantId = l.variant && typeof l.variant === "object" ? l.variant._id : l.variant;
+          const key = `${itemId}:${variantId || "none"}`;
+          already[key] = (already[key] || 0) + l.quantity;
+        });
+      });
+
+      const lines: ReturnableLine[] = detail.items.map((line) => {
+        const itemId = line.item?._id || "";
+        const variantId = line.variant && !line.variant.isUnspecified ? line.variant._id : undefined;
+        const key = `${itemId}:${variantId || "none"}`;
+        return {
+          item: itemId, itemName: line.item?.name || "", unit: line.item?.unit || "",
+          variant: variantId, variantLabel: line.variant && !line.variant.isUnspecified ? line.variant.sizeLabel : "Unspecified",
+          billedQty: line.quantity, alreadyReturned: already[key] || 0,
+          rate: line.rate, sgst: line.sgst, cgst: line.cgst, igst: line.igst,
+        };
+      });
+      setReturnLines(lines);
+      const initQty: Record<number, string> = {};
+      lines.forEach((l, idx) => { const rem = Math.max(0, l.billedQty - l.alreadyReturned); if (rem > 0) initQty[idx] = String(rem); });
+      setReturnQty(initQty);
+    } finally {
+      setReturnLoading(false);
+    }
+  };
+
+  const setReturnQtyFor = (idx: number, value: string, remaining: number) => {
+    const num = Number(value);
+    const clamped = Number.isFinite(num) ? Math.max(0, Math.min(num, remaining)) : 0;
+    setReturnQty((prev) => ({ ...prev, [idx]: value === "" ? "" : String(clamped) }));
+  };
+
+  const submitSaleReturn = async () => {
+    if (!returnTarget) return;
+    setConfirmReturnOpen(false);
+    setReturnSaving(true);
+    try {
+      const items = returnLines
+        .map((l, idx) => ({ item: l.item, variant: l.variant, quantity: Number(returnQty[idx] || 0), rate: l.rate, sgst: l.sgst, cgst: l.cgst, igst: l.igst }))
+        .filter((l) => l.quantity > 0);
+      const res = await api.post("/accounts/credit-notes", {
+        party: returnTarget.party._id, items, salesBillRef: returnTarget._id, remarks: returnRemarks || undefined,
+      });
+      const amount = res.data?.amount ?? returnTotal;
+      const voucherNumber = res.data?.voucherNumber || "-";
+      showMessage(`Sale Return recorded (${voucherNumber}) - ₹${amount.toLocaleString("en-IN")} credited to ${returnTarget.party.name}'s account, stock updated.`, "success");
+      setReturnResult({ voucherNumber, amount, party: returnTarget.party.name });
+      await loadData();
+    } catch (err: any) {
+      showMessage(err?.response?.data?.message || "Sale return failed", "error");
+    } finally {
+      setReturnSaving(false);
     }
   };
 
@@ -530,6 +637,13 @@ export default function SalesPage() {
                             <VisibilityOutlinedIcon sx={{ fontSize: 18 }} />
                           </IconButton>
                         </Tooltip>
+                        {b.billType === "sales_bill" && b.status !== "cancelled" && (
+                          <Tooltip title="Sale Return (Credit Note)">
+                            <IconButton size="small" sx={{ ...iconBtnSx, color: T.amber }} onClick={() => openSaleReturn(b)}>
+                              <AssignmentReturnOutlinedIcon sx={{ fontSize: 18 }} />
+                            </IconButton>
+                          </Tooltip>
+                        )}
                         {canCancel && b.status !== "cancelled" && (
                           <Tooltip title="Cancel (reverses stock and ledger postings)">
                             <IconButton size="small" sx={{ ...iconBtnSx, color: T.red }} onClick={() => setCancelTarget(b)}><DeleteOutlineIcon sx={{ fontSize: 18 }} /></IconButton>
@@ -1020,6 +1134,99 @@ export default function SalesPage() {
           </Button>
         </DialogActions>
       </Dialog>
+
+      {/* ---------- Sale Return (Credit Note tied to this exact bill) ---------- */}
+      <Dialog open={!!returnTarget} onClose={() => !returnSaving && setReturnTarget(null)} maxWidth="sm" fullWidth>
+        <DialogHeader
+          title={`Sale Return - ${returnTarget?.billNumber ?? ""}`}
+          subtitle="Reduces the dealer's outstanding, reverses GST/revenue, and brings the stock back in - automatically."
+          onClose={() => setReturnTarget(null)}
+        />
+        <DialogContent sx={{ pt: 2 }}>
+          {returnLoading && <PageLoader label="Loading bill..." minHeight={160} />}
+
+          {!returnLoading && returnResult && (
+            <Paper variant="outlined" sx={{ ...cardSx, p: 2, bgcolor: T.greenLight, borderColor: T.green }}>
+              <Typography fontWeight={700} sx={{ color: T.greenDark }} mb={0.5}>Return recorded - {returnResult.voucherNumber}</Typography>
+              <Typography variant="body2">Ledger: <b>{returnResult.party}</b> credited ₹{returnResult.amount.toLocaleString("en-IN")}.</Typography>
+              <Typography variant="body2">Stock: returned quantity added back in for each line above.</Typography>
+            </Paper>
+          )}
+
+          {!returnLoading && !returnResult && (
+            <>
+              <Paper variant="outlined" sx={cardSx}>
+                <TableContainer>
+                  <Table size="small" sx={tableSx}>
+                    <TableHead>
+                      <TableRow>
+                        <TableCell>Item / Size</TableCell>
+                        <TableCell align="right">Billed</TableCell>
+                        <TableCell align="right">Already Returned</TableCell>
+                        <TableCell align="right">Return Qty</TableCell>
+                        <TableCell align="right">Amount</TableCell>
+                      </TableRow>
+                    </TableHead>
+                    <TableBody>
+                      {returnLines.map((l, idx) => {
+                        const remaining = returnRemaining(l);
+                        const qty = Number(returnQty[idx] || 0);
+                        return (
+                          <TableRow key={idx}>
+                            <TableCell>
+                              <Typography variant="body2" fontWeight={600}>{l.itemName}</Typography>
+                              <Typography variant="caption" color="text.secondary">{l.variantLabel}</Typography>
+                            </TableCell>
+                            <TableCell align="right">{l.billedQty} {l.unit}</TableCell>
+                            <TableCell align="right">{l.alreadyReturned} {l.unit}</TableCell>
+                            <TableCell align="right">
+                              <TextField size="small" type="number" sx={{ width: 90, "& .MuiInputBase-input": { py: 0.75, textAlign: "right" } }}
+                                inputProps={{ min: 0, max: remaining }} disabled={remaining === 0}
+                                value={returnQty[idx] ?? ""} onChange={(e) => setReturnQtyFor(idx, e.target.value, remaining)}
+                                helperText={remaining === 0 ? "Fully returned" : `Max ${remaining}`} />
+                            </TableCell>
+                            <TableCell align="right"><b>₹{returnLineAmount(l, qty).toLocaleString("en-IN")}</b></TableCell>
+                          </TableRow>
+                        );
+                      })}
+                      {returnLines.length === 0 && (
+                        <TableRow><TableCell colSpan={5} align="center" sx={{ py: 3, color: "text.secondary" }}>No items on this bill</TableCell></TableRow>
+                      )}
+                    </TableBody>
+                  </Table>
+                </TableContainer>
+              </Paper>
+              <TextField fullWidth size="small" label="Reason / Remarks (optional)" sx={{ mt: 2 }}
+                value={returnRemarks} onChange={(e) => setReturnRemarks(e.target.value)} />
+              <Box display="flex" justifyContent="flex-end" mt={1.5}>
+                <Typography variant="h6" fontWeight={700} sx={{ color: T.greenDark }}>Return Total ₹{returnTotal.toLocaleString("en-IN")}</Typography>
+              </Box>
+            </>
+          )}
+        </DialogContent>
+        <DialogActions sx={{ px: 2, py: 1 }}>
+          {returnResult ? (
+            <Button size="small" variant="contained" color="success" disableElevation onClick={() => setReturnTarget(null)}>Done</Button>
+          ) : (
+            <>
+              <Button size="small" color="inherit" onClick={() => setReturnTarget(null)} disabled={returnSaving}>Cancel</Button>
+              <Button size="small" variant="contained" color="warning" disableElevation disabled={returnSaving || returnLoading || !canSubmitReturn}
+                onClick={() => setConfirmReturnOpen(true)}>
+                {returnSaving ? "Posting..." : "Post Sale Return"}
+              </Button>
+            </>
+          )}
+        </DialogActions>
+      </Dialog>
+
+      <ConfirmDialog
+        open={confirmReturnOpen}
+        title="Post this Sale Return?"
+        message={`This will immediately credit ₹${returnTotal.toLocaleString("en-IN")} to ${returnTarget?.party.name || "this party"}'s account, reverse the GST/revenue, and add the returned stock back in. This cannot be undone from here except by cancelling the note afterwards.`}
+        loading={returnSaving}
+        onConfirm={submitSaleReturn}
+        onCancel={() => setConfirmReturnOpen(false)}
+      />
 
       <ConfirmDialog
         open={confirmSaveOpen}

@@ -7,6 +7,7 @@ import {
 } from "@mui/material";
 import api from "@/lib/api";
 import PageLoader from "@/components/PageLoader";
+import { useAuthStore } from "@/store/authStore";
 
 interface Employee { _id: string; name: string; }
 interface SalarySlipRow {
@@ -16,7 +17,62 @@ interface SalarySlipRow {
 
 const now = new Date();
 
-export default function SalarySlipsPage() {
+// A self-scoped caller (employee/salesman) always gets forced to their OWN slips by the
+// backend (see backend/src/utils/ownershipScope.js) - no employee picker, no Generate
+// control (that stays admin-only), just their own history with the same working PDF link.
+function MyPayslipsView() {
+  const [slips, setSlips] = useState<SalarySlipRow[]>([]);
+  const [loading, setLoading] = useState(true);
+
+  const load = async () => {
+    setLoading(true);
+    try {
+      setSlips((await api.get("/salary-slips")).data);
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  useEffect(() => { load(); }, []);
+
+  return (
+    <>
+      <Typography variant="h5" fontWeight={700} mb={3}>My Salary Slips</Typography>
+
+      {loading && slips.length === 0 ? (
+        <Paper><PageLoader label="Loading your salary slips..." /></Paper>
+      ) : (
+        <TableContainer component={Paper}>
+          <Table>
+            <TableHead>
+              <TableRow>
+                <TableCell>Month/Year</TableCell>
+                <TableCell align="right">Net Pay</TableCell>
+                <TableCell>Slip</TableCell>
+              </TableRow>
+            </TableHead>
+            <TableBody>
+              {slips.map((s) => (
+                <TableRow key={s._id} hover>
+                  <TableCell>{s.month}/{s.year}</TableCell>
+                  <TableCell align="right">₹{s.netPay.toLocaleString("en-IN")}</TableCell>
+                  <TableCell>
+                    {s.pdfUrl ? <MLink href={s.pdfUrl} target="_blank" rel="noopener">Download PDF</MLink> : "-"}
+                  </TableCell>
+                </TableRow>
+              ))}
+              {slips.length === 0 && (
+                <TableRow><TableCell colSpan={3} align="center">No salary slips generated yet</TableCell></TableRow>
+              )}
+            </TableBody>
+          </Table>
+        </TableContainer>
+      )}
+    </>
+  );
+}
+
+function AdminSalarySlipsView() {
   const [employees, setEmployees] = useState<Employee[]>([]);
   const [slips, setSlips] = useState<SalarySlipRow[]>([]);
   const [form, setForm] = useState({ employee: "", month: now.getMonth() + 1, year: now.getFullYear(), overtimeRatePerHour: "0" });
@@ -125,4 +181,12 @@ export default function SalarySlipsPage() {
       </Typography>
     </>
   );
+}
+
+const SELF_SERVICE_ROLES = ["employee", "salesman"];
+
+export default function SalarySlipsPage() {
+  const { user } = useAuthStore();
+  if (user && SELF_SERVICE_ROLES.includes(user.role)) return <MyPayslipsView />;
+  return <AdminSalarySlipsView />;
 }
