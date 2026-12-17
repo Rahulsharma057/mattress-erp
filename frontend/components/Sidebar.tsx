@@ -25,6 +25,8 @@ import PaymentsIcon from "@mui/icons-material/Payments";
 import BarChartIcon from "@mui/icons-material/BarChart";
 import AdminPanelSettingsIcon from "@mui/icons-material/AdminPanelSettings";
 import SettingsIcon from "@mui/icons-material/Settings";
+import GrainIcon from "@mui/icons-material/Grain";
+import AccountTreeIcon from "@mui/icons-material/AccountTree";
 import LogoutIcon from "@mui/icons-material/Logout";
 import { useAuthStore } from "@/store/authStore";
 import { NAV_ITEMS, canSee } from "@/lib/roleConfig";
@@ -55,6 +57,8 @@ const ICONS: Record<string, React.ReactElement> = {
   barChart: <BarChartIcon fontSize="small" />,
   adminPanel: <AdminPanelSettingsIcon fontSize="small" />,
   settings: <SettingsIcon fontSize="small" />,
+  grain: <GrainIcon fontSize="small" />,
+  accountTree: <AccountTreeIcon fontSize="small" />,
 };
 
 export default function Sidebar() {

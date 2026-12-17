@@ -1,6 +1,14 @@
 import axios from "axios";
 import { showGlobalMessage } from "@/components/SnackbarProvider";
 
+declare module "axios" {
+  export interface AxiosRequestConfig {
+    // See the response interceptor below - set this when a non-2xx response is an expected,
+    // normal outcome (e.g. probing whether something exists) rather than a real error.
+    suppressErrorToast?: boolean;
+  }
+}
+
 const api = axios.create({
   baseURL: process.env.NEXT_PUBLIC_API_BASE_URL || "http://localhost:5000/api",
 });
@@ -26,10 +34,15 @@ api.interceptors.response.use(
       return Promise.reject(error);
     }
 
-    const message = error.response?.data?.errors?.[0]?.msg
-      || error.response?.data?.message
-      || "Something went wrong. Please try again.";
-    showGlobalMessage(message, "error");
+    // Opt-out for calls where a failure (e.g. 404) is an expected, normal outcome rather than
+    // a real error - e.g. probing whether a BOM exists for an item. Set via
+    // `api.get(url, { suppressErrorToast: true })`.
+    if (!error.config?.suppressErrorToast) {
+      const message = error.response?.data?.errors?.[0]?.msg
+        || error.response?.data?.message
+        || "Something went wrong. Please try again.";
+      showGlobalMessage(message, "error");
+    }
 
     return Promise.reject(error);
   }

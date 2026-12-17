@@ -41,6 +41,7 @@ interface WOLine {
   length?: number; width?: number; thickness?: number; density?: number; unit?: string;
   variant?: { _id: string; sizeLabel: string };
 }
+interface BomComponent { item: { _id: string; name: string; unit: string; stockQty: number }; quantityRequired: number; }
 interface StageEvent { stage: string; changedBy?: { name: string }; changedAt: string; remarks?: string; }
 interface WorkOrder {
   _id: string; workOrderNumber: string; items: WOLine[]; currentStage: string;
@@ -143,6 +144,10 @@ export default function ProductionPage() {
   const [lines, setLines] = useState<typeof emptyLine[]>([{ ...emptyLine }]);
   const [saving, setSaving] = useState(false);
   const [createOpen, setCreateOpen] = useState(false);
+  // BOM lookup cache for the create dialog's raw-material preview, keyed by finished item id.
+  // `null` means "already checked, no BOM defined for this item" (404) - kept distinct from
+  // "not fetched yet" (key absent) so we don't refetch a known-missing BOM on every keystroke.
+  const [bomByItem, setBomByItem] = useState<Record<string, BomComponent[] | null>>({});
 
   const [produceDialogWO, setProduceDialogWO] = useState<WorkOrder | null>(null);
   // Keyed by LINE INDEX, not item id - a work order can have the same item on multiple lines
@@ -186,6 +191,25 @@ export default function ProductionPage() {
   const removeLine = (idx: number) => setLines((prev) => prev.filter((_, i) => i !== idx));
   const updateLine = (idx: number, patch: Partial<typeof emptyLine>) =>
     setLines((prev) => prev.map((l, i) => (i === idx ? { ...l, ...patch } : l)));
+
+  // Fetch (and cache) the BOM for every item currently selected in the create-WO dialog, so the
+  // "raw material this will consume" preview can show without a fetch per keystroke. Informational
+  // only - actual consumption at production time still runs entirely server-side (advanceStage).
+  useEffect(() => {
+    const itemIds = Array.from(new Set(lines.map((l) => l.item).filter(Boolean)));
+    const missing = itemIds.filter((id) => !(id in bomByItem));
+    if (missing.length === 0) return;
+    missing.forEach(async (itemId) => {
+      try {
+        const res = await api.get(`/production/bom/item/${itemId}`, { suppressErrorToast: true });
+        setBomByItem((prev) => ({ ...prev, [itemId]: res.data?.components || [] }));
+      } catch {
+        // 404 = no BOM defined for this item yet, a normal/expected state here - not a real error.
+        setBomByItem((prev) => ({ ...prev, [itemId]: null }));
+      }
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [lines]);
 
   const handleCreate = async () => {
     setSaving(true);
@@ -1179,6 +1203,37 @@ export default function ProductionPage() {
                     onChange={(e) => updateLine(idx, { density: e.target.value })} />
                 </Grid>
               </Grid>
+
+              {/* Raw-material-requirement preview, derived from this item's BOM (if any) - purely
+                  informational, actual consumption still happens server-side at the final stage. */}
+              {line.item && (() => {
+                const bomComponents = bomByItem[line.item];
+                const plannedQty = Number(line.plannedQty) || 0;
+                if (bomComponents === undefined) return null;
+                if (bomComponents === null) {
+                  return (
+                    <Typography variant="caption" color="text.secondary" display="block" sx={{ mt: 1.5 }}>
+                      Is item ki koi BOM nahi bani - raw material preview nahi dikh sakta (Production → Bill of Materials se bana sakte ho).
+                    </Typography>
+                  );
+                }
+                return (
+                  <Box sx={{ mt: 1.5, p: 1.25, borderRadius: 1.5, bgcolor: T.greenLight }}>
+                    <Typography variant="caption" fontWeight={700} sx={{ color: T.greenDark }} display="block" mb={0.5}>
+                      Raw Material Required{plannedQty > 0 ? ` (for ${plannedQty} units)` : " (per unit)"}
+                    </Typography>
+                    {bomComponents.map((c, ci) => {
+                      const required = c.quantityRequired * (plannedQty > 0 ? plannedQty : 1);
+                      const short = plannedQty > 0 && c.item.stockQty < required;
+                      return (
+                        <Typography key={ci} variant="caption" display="block" sx={{ color: short ? "error.main" : "text.secondary" }}>
+                          {c.item.name}: {required} {c.item.unit} needed (stock: {c.item.stockQty} {c.item.unit}){short ? " - short!" : ""}
+                        </Typography>
+                      );
+                    })}
+                  </Box>
+                );
+              })()}
             </Paper>
           ))}
         </DialogContent>

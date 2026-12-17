@@ -18,6 +18,7 @@ export const NAV_ITEMS: NavItem[] = [
   { label: "Ledger", href: "/masters/ledger", roles: ["super_admin", "admin"], icon: "book", group: "Masters" },
   { label: "HSN / SAC", href: "/masters/hsn", roles: ["super_admin", "admin"], icon: "tag", group: "Masters" },
   { label: "Item", href: "/masters/item", roles: ["super_admin", "admin", "floor_manager"], icon: "inventory", group: "Masters" },
+  { label: "Raw Materials", href: "/masters/raw-materials", roles: ["super_admin", "admin", "floor_manager"], icon: "grain", group: "Masters" },
 
   // Ordered by real-world HR step sequence, not alphabetically - set up people and their
   // groups first, then run daily Attendance, then run month-end payroll (Salary Slips) off
@@ -30,6 +31,7 @@ export const NAV_ITEMS: NavItem[] = [
   { label: "Attendance", href: "/hr/attendance", roles: ["super_admin", "admin", "floor_manager", "employee", "salesman"], icon: "checkCircle", group: "HR" },
   { label: "Salary Slips", href: "/hr/salary-slips", roles: ["super_admin", "admin", "employee", "salesman"], icon: "receipt", group: "HR" },
 
+  { label: "Bill of Materials", href: "/production/bom", roles: ["super_admin", "admin", "floor_manager"], icon: "accountTree", group: "Production" },
   { label: "Work Orders", href: "/production", roles: ["super_admin", "admin", "floor_manager"], icon: "factory", group: "Production" },
 
   // Ordered by real-world step sequence, not alphabetically - Sales cycle (bill -> dispatch ->
