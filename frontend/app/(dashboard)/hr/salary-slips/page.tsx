@@ -3,16 +3,20 @@
 import { useEffect, useState } from "react";
 import {
   Typography, Box, Grid, TextField, MenuItem, Button, Table, TableHead,
-  TableRow, TableCell, TableBody, Paper, TableContainer, Link as MLink,
+  TableRow, TableCell, TableBody, Paper, TableContainer, Link as MLink, Chip,
 } from "@mui/material";
 import api from "@/lib/api";
 import PageLoader from "@/components/PageLoader";
+import { useSnackbar } from "@/components/SnackbarProvider";
 import { useAuthStore } from "@/store/authStore";
 
 interface Employee { _id: string; name: string; }
 interface SalarySlipRow {
   _id: string; employee: { name: string }; month: number; year: number;
   netPay: number; pdfUrl?: string;
+}
+interface AdvanceTxn {
+  _id: string; type: "advance" | "recovery"; amount: number; date: string; remarks?: string;
 }
 
 const now = new Date();
@@ -22,12 +26,20 @@ const now = new Date();
 // control (that stays admin-only), just their own history with the same working PDF link.
 function MyPayslipsView() {
   const [slips, setSlips] = useState<SalarySlipRow[]>([]);
+  const [advanceHistory, setAdvanceHistory] = useState<AdvanceTxn[]>([]);
+  const [advanceOutstanding, setAdvanceOutstanding] = useState(0);
   const [loading, setLoading] = useState(true);
 
   const load = async () => {
     setLoading(true);
     try {
-      setSlips((await api.get("/salary-slips")).data);
+      const [slipsRes, advRes] = await Promise.all([
+        api.get("/salary-slips"),
+        api.get("/employee-advances"), // self-scoped - backend forces this to the caller's own employee id
+      ]);
+      setSlips(slipsRes.data);
+      setAdvanceHistory(advRes.data.transactions || []);
+      setAdvanceOutstanding(advRes.data.outstanding || 0);
     } finally {
       setLoading(false);
     }
@@ -42,42 +54,78 @@ function MyPayslipsView() {
       {loading && slips.length === 0 ? (
         <Paper><PageLoader label="Loading your salary slips..." /></Paper>
       ) : (
-        <TableContainer component={Paper}>
-          <Table>
-            <TableHead>
-              <TableRow>
-                <TableCell>Month/Year</TableCell>
-                <TableCell align="right">Net Pay</TableCell>
-                <TableCell>Slip</TableCell>
-              </TableRow>
-            </TableHead>
-            <TableBody>
-              {slips.map((s) => (
-                <TableRow key={s._id} hover>
-                  <TableCell>{s.month}/{s.year}</TableCell>
-                  <TableCell align="right">₹{s.netPay.toLocaleString("en-IN")}</TableCell>
-                  <TableCell>
-                    {s.pdfUrl ? <MLink href={s.pdfUrl} target="_blank" rel="noopener">Download PDF</MLink> : "-"}
-                  </TableCell>
+        <>
+          <TableContainer component={Paper} sx={{ mb: 3 }}>
+            <Table>
+              <TableHead>
+                <TableRow>
+                  <TableCell>Month/Year</TableCell>
+                  <TableCell align="right">Net Pay</TableCell>
+                  <TableCell>Slip</TableCell>
                 </TableRow>
-              ))}
-              {slips.length === 0 && (
-                <TableRow><TableCell colSpan={3} align="center">No salary slips generated yet</TableCell></TableRow>
-              )}
-            </TableBody>
-          </Table>
-        </TableContainer>
+              </TableHead>
+              <TableBody>
+                {slips.map((s) => (
+                  <TableRow key={s._id} hover>
+                    <TableCell>{s.month}/{s.year}</TableCell>
+                    <TableCell align="right">₹{s.netPay.toLocaleString("en-IN")}</TableCell>
+                    <TableCell>
+                      {s.pdfUrl ? <MLink href={s.pdfUrl} target="_blank" rel="noopener">Download PDF</MLink> : "-"}
+                    </TableCell>
+                  </TableRow>
+                ))}
+                {slips.length === 0 && (
+                  <TableRow><TableCell colSpan={3} align="center">No salary slips generated yet</TableCell></TableRow>
+                )}
+              </TableBody>
+            </Table>
+          </TableContainer>
+
+          <Typography variant="h6" fontWeight={700} mb={1}>My Advances</Typography>
+          <Box sx={{ bgcolor: "#f4f7f4", borderRadius: 1, p: 1.5, mb: 2, maxWidth: 280 }}>
+            <Typography variant="body2" color="text.secondary">Outstanding Balance</Typography>
+            <Typography variant="h6" fontWeight={700}>₹{advanceOutstanding.toLocaleString("en-IN")}</Typography>
+          </Box>
+          <TableContainer component={Paper}>
+            <Table size="small">
+              <TableHead>
+                <TableRow>
+                  <TableCell>Date</TableCell><TableCell>Type</TableCell>
+                  <TableCell align="right">Amount</TableCell><TableCell>Remarks</TableCell>
+                </TableRow>
+              </TableHead>
+              <TableBody>
+                {advanceHistory.map((t) => (
+                  <TableRow key={t._id} hover>
+                    <TableCell>{new Date(t.date).toLocaleDateString("en-IN")}</TableCell>
+                    <TableCell>
+                      <Chip size="small" label={t.type === "advance" ? "Advance Given" : "Recovered"}
+                        color={t.type === "advance" ? "warning" : "success"} />
+                    </TableCell>
+                    <TableCell align="right">₹{t.amount.toLocaleString("en-IN")}</TableCell>
+                    <TableCell>{t.remarks || "-"}</TableCell>
+                  </TableRow>
+                ))}
+                {advanceHistory.length === 0 && (
+                  <TableRow><TableCell colSpan={4} align="center">No advances yet</TableCell></TableRow>
+                )}
+              </TableBody>
+            </Table>
+          </TableContainer>
+        </>
       )}
     </>
   );
 }
 
 function AdminSalarySlipsView() {
+  const { showMessage } = useSnackbar();
   const [employees, setEmployees] = useState<Employee[]>([]);
   const [slips, setSlips] = useState<SalarySlipRow[]>([]);
-  const [form, setForm] = useState({ employee: "", month: now.getMonth() + 1, year: now.getFullYear(), overtimeRatePerHour: "0" });
+  const [form, setForm] = useState({ employee: "", month: now.getMonth() + 1, year: now.getFullYear(), overtimeRatePerHour: "0", recoveryAmount: "0" });
   const [generating, setGenerating] = useState(false);
   const [loading, setLoading] = useState(true);
+  const [outstanding, setOutstanding] = useState<number | null>(null);
 
   const loadData = async () => {
     setLoading(true);
@@ -95,15 +143,39 @@ function AdminSalarySlipsView() {
 
   useEffect(() => { loadData(); }, []);
 
+  // Whenever the selected employee changes, look up their current outstanding advance so the
+  // Recovery Amount field can default sensibly instead of the admin having to go check the
+  // Employees > Advances dialog separately.
+  useEffect(() => {
+    if (!form.employee) { setOutstanding(null); return; }
+    let cancelled = false;
+    api.get("/employee-advances", { params: { employee: form.employee } }).then((res) => {
+      if (cancelled) return;
+      const amount = res.data.outstanding || 0;
+      setOutstanding(amount);
+      setForm((f) => ({ ...f, recoveryAmount: String(amount) }));
+    });
+    return () => { cancelled = true; };
+  }, [form.employee]);
+
   const handleGenerate = async () => {
     setGenerating(true);
     try {
-      await api.post("/salary-slips/generate", {
+      const res = await api.post("/salary-slips/generate", {
         employee: form.employee,
         month: Number(form.month),
         year: Number(form.year),
         overtimeRatePerHour: Number(form.overtimeRatePerHour || 0),
+        recoveryAmount: Number(form.recoveryAmount || 0),
       });
+      const applied = res.data?.advanceRecoveryApplied || 0;
+      const requested = Number(form.recoveryAmount || 0);
+      if (applied > 0) {
+        const cappedNote = applied < requested ? ` (capped from the requested ₹${requested.toLocaleString("en-IN")} - can't exceed outstanding balance or push net pay below zero)` : "";
+        showMessage(`Salary slip generated. ₹${applied.toLocaleString("en-IN")} advance recovered${cappedNote}. Remaining outstanding: ₹${(res.data?.advanceOutstandingAfter || 0).toLocaleString("en-IN")}.`, "success");
+      } else {
+        showMessage("Salary slip generated.", "success");
+      }
       await loadData();
     } finally {
       setGenerating(false);
@@ -139,6 +211,13 @@ function AdminSalarySlipsView() {
               {generating ? "Generating..." : "Generate"}
             </Button>
           </Grid>
+          {form.employee && outstanding !== null && outstanding > 0 && (
+            <Grid item xs={12} sm={4}>
+              <TextField fullWidth type="number" label="Advance Recovery Amount" value={form.recoveryAmount}
+                helperText={`Outstanding balance: ₹${outstanding.toLocaleString("en-IN")}. Set to 0 to skip recovery this month.`}
+                onChange={(e) => setForm({ ...form, recoveryAmount: e.target.value })} />
+            </Grid>
+          )}
         </Grid>
       </Paper>
 

@@ -2,7 +2,9 @@ const asyncHandler = require("express-async-handler");
 const Employee = require("../models/Employee");
 const Attendance = require("../models/Attendance");
 const SalarySlip = require("../models/SalarySlip");
+const EmployeeAdvance = require("../models/EmployeeAdvance");
 const { computeSalary } = require("../services/salaryCalc");
+const { computeOutstandingBalance, capRecoveryAmount } = require("../utils/employeeAdvanceCalc");
 const { generateSalarySlipPDF } = require("../services/pdfGenerator");
 const { uploadToCloudinary } = require("../config/cloudinary");
 const { resolveEmployeeFilter } = require("../utils/ownershipScope");
@@ -13,7 +15,7 @@ const SALARY_PRIVILEGED_ROLES = ["super_admin", "admin"];
 // @route POST /api/salary-slips/generate
 // @body { employee, month, year, overtimeRatePerHour, allowances, deductions }
 const generateSalarySlip = asyncHandler(async (req, res) => {
-  const { employee: employeeId, month, year, overtimeRatePerHour = 0, allowances = [], deductions = [] } = req.body;
+  const { employee: employeeId, month, year, overtimeRatePerHour = 0, allowances = [], deductions = [], recoveryAmount = 0 } = req.body;
 
   const employee = await Employee.findById(employeeId);
   if (!employee) {
@@ -33,14 +35,31 @@ const generateSalarySlip = asyncHandler(async (req, res) => {
   }, 0);
   const overtimeHours = logs.reduce((sum, l) => sum + (l.overtimeHours || 0), 0);
 
+  // Computed WITHOUT any advance recovery first - the recovery can never push net pay
+  // negative, and that cap can only be known once the "normal" net pay is known.
+  const preliminaryCalc = computeSalary({
+    basicPay: employee.basicPay, totalDays, presentDays, overtimeHours, overtimeRatePerHour, allowances, deductions,
+  });
+
+  // If this is a RE-generate of an already-existing slip, exclude its own prior recovery
+  // from "outstanding" first - otherwise regenerating the same month would count that
+  // earlier recovery against the employee twice before re-applying the new amount.
+  const existingSlip = await SalarySlip.findOne({ employee: employeeId, month, year }).select("_id").lean();
+  const priorTransactions = await EmployeeAdvance.find({ employee: employeeId }).lean();
+  const outstandingBeforeThisSlip = computeOutstandingBalance(priorTransactions, {
+    excludeRelatedSalarySlip: existingSlip?._id,
+  });
+
+  const appliedRecovery = capRecoveryAmount({
+    requested: recoveryAmount, outstanding: outstandingBeforeThisSlip, preliminaryNetPay: preliminaryCalc.netPay,
+  });
+
+  const finalDeductions = appliedRecovery > 0
+    ? [...deductions, { label: "Advance Recovery", amount: appliedRecovery }]
+    : deductions;
+
   const calc = computeSalary({
-    basicPay: employee.basicPay,
-    totalDays,
-    presentDays,
-    overtimeHours,
-    overtimeRatePerHour,
-    allowances,
-    deductions,
+    basicPay: employee.basicPay, totalDays, presentDays, overtimeHours, overtimeRatePerHour, allowances, deductions: finalDeductions,
   });
 
   const slipData = {
@@ -52,7 +71,7 @@ const generateSalarySlip = asyncHandler(async (req, res) => {
     totalDays,
     overtimeAmount: calc.overtimeAmount,
     allowances,
-    deductions,
+    deductions: finalDeductions,
     grossPay: calc.grossPay,
     totalDeductions: calc.totalDeductions,
     netPay: calc.netPay,
@@ -70,7 +89,27 @@ const generateSalarySlip = asyncHandler(async (req, res) => {
     { new: true, upsert: true, runValidators: true }
   );
 
-  res.status(201).json(slip);
+  // Record (or replace/remove) the recovery transaction tied to THIS exact slip, keyed by
+  // relatedSalarySlip so a later re-generate always finds and replaces its own prior recovery
+  // instead of creating a second one (see computeOutstandingBalance's exclude option above).
+  if (appliedRecovery > 0) {
+    await EmployeeAdvance.findOneAndUpdate(
+      { employee: employeeId, type: "recovery", relatedSalarySlip: slip._id },
+      {
+        amount: appliedRecovery, date: new Date(),
+        remarks: `Recovered via Salary Slip ${month}/${year}`, createdBy: req.user._id,
+      },
+      { upsert: true, new: true, setDefaultsOnInsert: true }
+    );
+  } else {
+    await EmployeeAdvance.deleteOne({ employee: employeeId, type: "recovery", relatedSalarySlip: slip._id });
+  }
+
+  res.status(201).json({
+    ...slip.toObject(),
+    advanceRecoveryApplied: appliedRecovery,
+    advanceOutstandingAfter: Math.max(0, outstandingBeforeThisSlip - appliedRecovery),
+  });
 });
 
 // @desc List salary slips (filter by employee, month, year). A self-scoped caller

@@ -22,6 +22,15 @@ const generateSalarySlipValidator = [
   body("employee").isMongoId().withMessage("A valid employee is required"),
   body("month").isInt({ min: 1, max: 12 }).withMessage("Month must be between 1 and 12"),
   body("year").isInt({ min: 2000, max: 2100 }).withMessage("A valid year is required"),
+  body("recoveryAmount").optional().isFloat({ min: 0 }).withMessage("Recovery amount must be zero or greater"),
 ];
 
-module.exports = { createEmployeeValidator, createDepartmentValidator, markAttendanceValidator, generateSalarySlipValidator };
+const createAdvanceValidator = [
+  body("employee").isMongoId().withMessage("A valid employee is required"),
+  body("amount").isFloat({ gt: 0 }).withMessage("Advance amount must be greater than 0"),
+];
+
+module.exports = {
+  createEmployeeValidator, createDepartmentValidator, markAttendanceValidator,
+  generateSalarySlipValidator, createAdvanceValidator,
+};

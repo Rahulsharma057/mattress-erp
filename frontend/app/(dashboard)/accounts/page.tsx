@@ -26,6 +26,7 @@ interface VoucherRow {
   _id: string; voucherNumber: string; voucherType: string; date: string;
   ledger: { name: string }; counterLedger?: { name: string }; amount: number; drCr: string;
   source?: string; paymentMode?: string; referenceNumber?: string;
+  referenceBill?: { billNumber: string } | null; // set only for credit_note/debit_note tied to a bill
 }
 
 const SOURCE_INFO: Record<string, { label: string; color: "default" | "primary" | "secondary" }> = {
@@ -390,6 +391,11 @@ export default function AccountsPage() {
                       <TableRow key={v._id} hover sx={{ height: 38, "&.MuiTableRow-hover:hover": { bgcolor: "#f3f8f3" } }}>
                         <TableCell>
                           <Typography variant="body2" fontWeight={700} noWrap sx={{ color: GREEN_DARK }}>{v.voucherNumber}</Typography>
+                          {v.referenceBill?.billNumber && (
+                            <Typography variant="caption" noWrap display="block" color="text.secondary" title={`Against Bill No: ${v.referenceBill.billNumber}`}>
+                              Against Bill No: {v.referenceBill.billNumber}
+                            </Typography>
+                          )}
                         </TableCell>
                         <TableCell>
                           <Chip size="small" label={v.voucherType.replace("_", " ")}

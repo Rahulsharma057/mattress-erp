@@ -170,6 +170,10 @@ const getVouchers = asyncHandler(async (req, res) => {
   const vouchers = await Voucher.find(filter)
     .populate("ledger", "name")
     .populate("counterLedger", "name")
+    // referenceBill is a refPath (SalesBill or PurchaseBill per-document via referenceModel) -
+    // Mongoose resolves the right model per document, so this works even with both types
+    // mixed in the same result set. Only credit_note/debit_note ever set this field.
+    .populate("referenceBill", "billNumber")
     .sort({ date: -1 })
     .limit(500)
     .lean();

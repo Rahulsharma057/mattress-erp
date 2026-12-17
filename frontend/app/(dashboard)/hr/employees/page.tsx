@@ -9,6 +9,7 @@ import {
 } from "@mui/material";
 import EditIcon from "@mui/icons-material/Edit";
 import DeleteIcon from "@mui/icons-material/Delete";
+import AccountBalanceWalletOutlinedIcon from "@mui/icons-material/AccountBalanceWalletOutlined";
 import api from "@/lib/api";
 import ConfirmDialog from "@/components/ConfirmDialog";
 import { useSnackbar } from "@/components/SnackbarProvider";
@@ -18,6 +19,9 @@ interface Department { _id: string; name: string; }
 interface Employee {
   _id: string; name: string; designation: string; doj: string;
   basicPay: number; department?: Department; isActive: boolean;
+}
+interface AdvanceTxn {
+  _id: string; type: "advance" | "recovery"; amount: number; date: string; remarks?: string;
 }
 
 const emptyForm = {
@@ -41,6 +45,14 @@ export default function EmployeeMasterPage() {
   const [deleting, setDeleting] = useState(false);
   const [deleteDeptTarget, setDeleteDeptTarget] = useState<Department | null>(null);
   const [loading, setLoading] = useState(true);
+
+  // ---------- Advances ----------
+  const [advanceTarget, setAdvanceTarget] = useState<Employee | null>(null);
+  const [advanceHistory, setAdvanceHistory] = useState<AdvanceTxn[]>([]);
+  const [advanceOutstanding, setAdvanceOutstanding] = useState(0);
+  const [advanceLoading, setAdvanceLoading] = useState(false);
+  const [newAdvance, setNewAdvance] = useState({ amount: "", remarks: "" });
+  const [advanceSaving, setAdvanceSaving] = useState(false);
 
   const loadData = async () => {
     setLoading(true);
@@ -129,6 +141,38 @@ export default function EmployeeMasterPage() {
     }
   };
 
+  const loadAdvances = async (employeeId: string) => {
+    setAdvanceLoading(true);
+    try {
+      const res = await api.get("/employee-advances", { params: { employee: employeeId } });
+      setAdvanceHistory(res.data.transactions || []);
+      setAdvanceOutstanding(res.data.outstanding || 0);
+    } finally {
+      setAdvanceLoading(false);
+    }
+  };
+
+  const openAdvances = (e: Employee) => {
+    setAdvanceTarget(e);
+    setNewAdvance({ amount: "", remarks: "" });
+    loadAdvances(e._id);
+  };
+
+  const submitAdvance = async () => {
+    if (!advanceTarget || !newAdvance.amount) return;
+    setAdvanceSaving(true);
+    try {
+      await api.post("/employee-advances", {
+        employee: advanceTarget._id, amount: Number(newAdvance.amount), remarks: newAdvance.remarks || undefined,
+      });
+      showMessage(`Advance of ₹${Number(newAdvance.amount).toLocaleString("en-IN")} recorded for ${advanceTarget.name}`, "success");
+      setNewAdvance({ amount: "", remarks: "" });
+      await loadAdvances(advanceTarget._id);
+    } finally {
+      setAdvanceSaving(false);
+    }
+  };
+
   return (
     <>
       <Box display="flex" justifyContent="space-between" alignItems="center" mb={3}>
@@ -161,6 +205,7 @@ export default function EmployeeMasterPage() {
                 <TableCell align="right">₹{e.basicPay?.toLocaleString("en-IN")}</TableCell>
                 <TableCell><Chip size="small" color={e.isActive ? "success" : "default"} label={e.isActive ? "Active" : "Inactive"} /></TableCell>
                 <TableCell align="right">
+                  <Tooltip title="Advances"><IconButton size="small" onClick={() => openAdvances(e)}><AccountBalanceWalletOutlinedIcon fontSize="small" /></IconButton></Tooltip>
                   <Tooltip title="Edit"><IconButton size="small" onClick={() => openEdit(e)}><EditIcon fontSize="small" /></IconButton></Tooltip>
                   <Tooltip title="Delete"><IconButton size="small" onClick={() => setDeleteTarget(e)}><DeleteIcon fontSize="small" /></IconButton></Tooltip>
                 </TableCell>
@@ -261,6 +306,65 @@ export default function EmployeeMasterPage() {
         onConfirm={handleDelete}
         onCancel={() => setDeleteTarget(null)}
       />
+
+      {/* ---------- Advances (give + history + outstanding balance) ---------- */}
+      <Dialog open={!!advanceTarget} onClose={() => setAdvanceTarget(null)} fullWidth maxWidth="sm">
+        <DialogTitle>Advances - {advanceTarget?.name}</DialogTitle>
+        <DialogContent sx={{ display: "flex", flexDirection: "column", gap: 2, pt: 1 }}>
+          {advanceLoading ? (
+            <PageLoader label="Loading advance history..." minHeight={120} />
+          ) : (
+            <>
+              <Box sx={{ bgcolor: "#f4f7f4", borderRadius: 1, p: 1.5 }}>
+                <Typography variant="body2" color="text.secondary">Outstanding Balance</Typography>
+                <Typography variant="h6" fontWeight={700}>₹{advanceOutstanding.toLocaleString("en-IN")}</Typography>
+              </Box>
+
+              <Divider />
+              <Typography variant="subtitle2">Give New Advance</Typography>
+              <Box display="flex" gap={1}>
+                <TextField size="small" type="number" label="Amount" value={newAdvance.amount}
+                  onChange={(e) => setNewAdvance({ ...newAdvance, amount: e.target.value })} sx={{ width: 160 }} />
+                <TextField size="small" label="Remarks (optional)" fullWidth value={newAdvance.remarks}
+                  onChange={(e) => setNewAdvance({ ...newAdvance, remarks: e.target.value })} />
+                <Button variant="contained" disabled={advanceSaving || !newAdvance.amount} onClick={submitAdvance}>
+                  {advanceSaving ? "Saving..." : "Give"}
+                </Button>
+              </Box>
+
+              <Divider />
+              <Typography variant="subtitle2">History</Typography>
+              <Table size="small">
+                <TableHead>
+                  <TableRow>
+                    <TableCell>Date</TableCell><TableCell>Type</TableCell>
+                    <TableCell align="right">Amount</TableCell><TableCell>Remarks</TableCell>
+                  </TableRow>
+                </TableHead>
+                <TableBody>
+                  {advanceHistory.map((t) => (
+                    <TableRow key={t._id}>
+                      <TableCell>{new Date(t.date).toLocaleDateString("en-IN")}</TableCell>
+                      <TableCell>
+                        <Chip size="small" label={t.type === "advance" ? "Advance Given" : "Recovered"}
+                          color={t.type === "advance" ? "warning" : "success"} />
+                      </TableCell>
+                      <TableCell align="right">₹{t.amount.toLocaleString("en-IN")}</TableCell>
+                      <TableCell>{t.remarks || "-"}</TableCell>
+                    </TableRow>
+                  ))}
+                  {advanceHistory.length === 0 && (
+                    <TableRow><TableCell colSpan={4} align="center">No advances given yet</TableCell></TableRow>
+                  )}
+                </TableBody>
+              </Table>
+            </>
+          )}
+        </DialogContent>
+        <DialogActions>
+          <Button onClick={() => setAdvanceTarget(null)}>Close</Button>
+        </DialogActions>
+      </Dialog>
     </>
   );
 }
