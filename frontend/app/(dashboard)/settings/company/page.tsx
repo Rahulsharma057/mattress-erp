@@ -295,6 +295,7 @@ export default function CompanySettingsPage() {
         open={confirmRemoveOpen}
         title="Remove Company Logo?"
         message="This removes the logo from printed invoices and deletes it from storage. This cannot be undone."
+        confirmLabel="Remove"
         loading={removingLogo}
         onConfirm={removeLogo}
         onCancel={() => setConfirmRemoveOpen(false)}

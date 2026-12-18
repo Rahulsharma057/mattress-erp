@@ -904,6 +904,7 @@ export default function PurchasePage() {
         open={!!cancelTarget}
         title="Cancel Purchase Bill?"
         message={`This reverses stock and every ledger posting for "${cancelTarget?.billNumber}". This cannot be undone.`}
+        confirmLabel="Cancel Bill"
         loading={cancelling}
         onConfirm={handleCancel}
         onCancel={() => setCancelTarget(null)}
@@ -1164,6 +1165,8 @@ export default function PurchasePage() {
         open={confirmReturnOpen}
         title="Post this Purchase Return?"
         message={`This will immediately debit ₹${returnTotal.toLocaleString("en-IN")} to ${returnTarget?.supplier.name || "this supplier"}'s account, reverse the GST/purchase posting, and send the returned stock back out. This cannot be undone from here except by cancelling the note afterwards.`}
+        confirmLabel="Post Return"
+        destructive={false}
         loading={returnSaving}
         onConfirm={submitPurchaseReturn}
         onCancel={() => setConfirmReturnOpen(false)}
@@ -1175,6 +1178,8 @@ export default function PurchasePage() {
         message={billType === "purchase_order"
           ? "This saves a draft Purchase Order - no stock or ledger effect yet, that happens only when it's confirmed into a real bill."
           : `This immediately posts stock and ledger entries worth ₹${grandTotal.toLocaleString("en-IN")} for ${suppliers.find((s) => s._id === supplier)?.name || "this supplier"}. This cannot be undone from here except by cancelling the bill afterwards.`}
+        confirmLabel="Save"
+        destructive={false}
         loading={saving}
         onConfirm={handleSave}
         onCancel={() => setConfirmSaveOpen(false)}
@@ -1184,6 +1189,8 @@ export default function PurchasePage() {
         open={!!confirmOrderTarget}
         title="Confirm Purchase Order into a Bill?"
         message={`This converts order "${confirmOrderTarget?.billNumber}" into a real bill and posts stock and ledger entries immediately. This cannot be undone from here except by cancelling the bill afterwards.`}
+        confirmLabel="Confirm"
+        destructive={false}
         loading={confirmingOrderId === confirmOrderTarget?._id}
         onConfirm={handleConfirmOrder}
         onCancel={() => setConfirmOrderTarget(null)}
@@ -1193,6 +1200,8 @@ export default function PurchasePage() {
         open={confirmPayOpen}
         title="Post this Payment?"
         message={`This immediately posts a Payment of ₹${payForm.amount || 0} to ${payTarget?.supplier.name} and updates the ledger balance.`}
+        confirmLabel="Pay"
+        destructive={false}
         loading={paying}
         onConfirm={submitMakePayment}
         onCancel={() => setConfirmPayOpen(false)}

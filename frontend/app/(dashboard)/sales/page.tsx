@@ -844,6 +844,7 @@ export default function SalesPage() {
         open={!!cancelTarget}
         title="Cancel Sales Bill?"
         message={`This reverses stock and every ledger posting for "${cancelTarget?.billNumber}". This cannot be undone.`}
+        confirmLabel="Cancel Bill"
         loading={cancelling}
         onConfirm={handleCancel}
         onCancel={() => setCancelTarget(null)}
@@ -1225,6 +1226,8 @@ export default function SalesPage() {
         open={confirmReturnOpen}
         title="Post this Sale Return?"
         message={`This will immediately credit ₹${returnTotal.toLocaleString("en-IN")} to ${returnTarget?.party.name || "this party"}'s account, reverse the GST/revenue, and add the returned stock back in. This cannot be undone from here except by cancelling the note afterwards.`}
+        confirmLabel="Post Return"
+        destructive={false}
         loading={returnSaving}
         onConfirm={submitSaleReturn}
         onCancel={() => setConfirmReturnOpen(false)}
@@ -1236,6 +1239,8 @@ export default function SalesPage() {
         message={billType === "sale_order"
           ? "This saves a draft Sale Order - no stock or ledger effect yet, that happens only when it's confirmed into a real bill."
           : `This immediately posts stock and ledger entries worth ₹${grandTotal.toLocaleString("en-IN")} for ${selectedParty?.name || "this party"}. This cannot be undone from here except by cancelling the bill afterwards.`}
+        confirmLabel="Save"
+        destructive={false}
         loading={saving}
         onConfirm={() => submit()}
         onCancel={() => setConfirmSaveOpen(false)}
@@ -1245,6 +1250,8 @@ export default function SalesPage() {
         open={!!confirmOrderTarget}
         title="Confirm Sale Order into a Bill?"
         message={`This converts order "${confirmOrderTarget?.billNumber}" into a real bill and posts stock and ledger entries immediately. This cannot be undone from here except by cancelling the bill afterwards.`}
+        confirmLabel="Confirm"
+        destructive={false}
         loading={confirmingOrderId === confirmOrderTarget?._id}
         onConfirm={handleConfirmOrder}
         onCancel={() => setConfirmOrderTarget(null)}
@@ -1254,6 +1261,8 @@ export default function SalesPage() {
         open={confirmReceiveOpen}
         title="Post this Receipt?"
         message={`This immediately posts a Receipt of ₹${receiveForm.amount || 0} from ${receiveTarget?.party.name} and updates the ledger balance.`}
+        confirmLabel="Receive"
+        destructive={false}
         loading={receiving}
         onConfirm={submitReceivePayment}
         onCancel={() => setConfirmReceiveOpen(false)}

@@ -311,6 +311,7 @@ export default function GRNPage() {
         open={!!cancelTarget}
         title="Cancel this GRN?"
         message={`This reverses the stock added by ${cancelTarget?.grnNumber}. Only possible because nothing has been billed against it yet.`}
+        confirmLabel="Cancel GRN"
         loading={cancelling}
         onConfirm={handleCancel}
         onCancel={() => setCancelTarget(null)}

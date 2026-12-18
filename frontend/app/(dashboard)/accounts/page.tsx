@@ -728,6 +728,8 @@ export default function AccountsPage() {
         open={confirmVoucherOpen}
         title="Post this Voucher?"
         message={`This will immediately post ₹${form.amount || 0} and update both ledger balances. This cannot be undone from here except by deleting the voucher afterwards.`}
+        confirmLabel="Post"
+        destructive={false}
         loading={saving}
         onConfirm={handleSaveVoucher}
         onCancel={() => setConfirmVoucherOpen(false)}
@@ -737,6 +739,8 @@ export default function AccountsPage() {
         open={confirmNoteOpen}
         title={`Post this ${noteType === "credit" ? "Credit" : "Debit"} Note?`}
         message={`This will immediately post ₹${noteTotal.toLocaleString("en-IN")}, adjust the party's balance, reverse the GST, and move stock. This cannot be undone from here except by cancelling the note afterwards.`}
+        confirmLabel="Post"
+        destructive={false}
         loading={noteSaving}
         onConfirm={handleSaveNote}
         onCancel={() => setConfirmNoteOpen(false)}
