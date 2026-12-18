@@ -55,6 +55,7 @@ const voucherSchema = new mongoose.Schema(
         "manual", // entered directly on the Vouchers screen
         "collection_approval", // salesman field collection, approved by Accountant/Admin
         "expense_approval", // salesman expense claim, Super Admin final approval
+        "salary_payment", // salary slip marked paid, Admin/Super Admin
         "direct_receipt", // "Receive Payment" button on a Sales Bill
         "direct_payment", // "Make Payment" button on a Purchase Bill
         "credit_note", // customer return

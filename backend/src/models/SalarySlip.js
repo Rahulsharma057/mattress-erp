@@ -21,6 +21,16 @@ const salarySlipSchema = new mongoose.Schema(
     pdfUrl: { type: String },
 
     generatedBy: { type: mongoose.Schema.Types.ObjectId, ref: "User" },
+
+    // Payment is a separate, later step from generation (a generated slip may sit unpaid for
+    // days before cash actually changes hands) - set only once an Admin/Super Admin marks it
+    // paid via salarySlipController.paySalarySlip, which is what actually posts the Payment
+    // voucher (Cash/Bank credited, Salaries & Wages debited). Mirrors ExpenseClaim's
+    // paymentVoucher/paidBy/paidAt/paymentRemarks pattern.
+    paymentVoucher: { type: mongoose.Schema.Types.ObjectId, ref: "Voucher" },
+    paidBy: { type: mongoose.Schema.Types.ObjectId, ref: "User" },
+    paidAt: { type: Date },
+    paymentRemarks: { type: String },
   },
   { timestamps: true }
 );

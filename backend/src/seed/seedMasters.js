@@ -61,10 +61,12 @@ const HSN_CODES = [
 // - purchaseBillController / accountingPostings: Purchase Account, Input CGST/SGST/IGST.
 // - collectionController: Cash Account / Bank Account, by the collection's payment mode.
 // - expenseClaimController: Cash Account + Staff & Field Expenses.
+// - salarySlipController: Cash Account + Salaries & Wages.
 const DEFAULT_LEDGERS = [
   { name: "Cash Account", groupName: "Cash" },
   { name: "Bank Account", groupName: "Bank Accounts" },
   { name: "Staff & Field Expenses", groupName: "Indirect Expenses" },
+  { name: "Salaries & Wages", groupName: "Indirect Expenses" },
   { name: "Sales Account", groupName: "Sales Account" },
   { name: "Purchase Account", groupName: "Purchase Account" },
   { name: "Output CGST", groupName: "Duties & Taxes" },

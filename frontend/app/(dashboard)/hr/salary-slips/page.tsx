@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import {
   Typography, Box, Grid, TextField, MenuItem, Button, Table, TableHead,
   TableRow, TableCell, TableBody, Paper, TableContainer, Link as MLink, Chip, Alert,
+  Tooltip, Dialog, DialogTitle, DialogContent, DialogActions,
 } from "@mui/material";
 import api from "@/lib/api";
 import PageLoader from "@/components/PageLoader";
@@ -15,6 +16,17 @@ interface AttendanceSummary { totalDays: number; presentDays: number; absentDays
 interface SalarySlipRow {
   _id: string; employee: { name: string }; month: number; year: number;
   netPay: number; pdfUrl?: string;
+  paymentVoucher?: string; paidBy?: { name: string }; paidAt?: string; paymentRemarks?: string;
+}
+
+function PaymentCell({ s }: { s: SalarySlipRow }) {
+  return s.paymentVoucher ? (
+    <Tooltip title={`Paid by ${s.paidBy?.name || "-"}${s.paidAt ? " on " + new Date(s.paidAt).toLocaleDateString("en-IN") : ""}${s.paymentRemarks ? " - " + s.paymentRemarks : ""}`}>
+      <Chip size="small" color="success" label="Paid" />
+    </Tooltip>
+  ) : (
+    <Chip size="small" color="warning" label="Unpaid" />
+  );
 }
 interface AdvanceTxn {
   _id: string; type: "advance" | "recovery"; amount: number; date: string; remarks?: string;
@@ -62,6 +74,7 @@ function MyPayslipsView() {
                 <TableRow>
                   <TableCell>Month/Year</TableCell>
                   <TableCell align="right">Net Pay</TableCell>
+                  <TableCell>Payment</TableCell>
                   <TableCell>Slip</TableCell>
                 </TableRow>
               </TableHead>
@@ -70,13 +83,14 @@ function MyPayslipsView() {
                   <TableRow key={s._id} hover>
                     <TableCell>{s.month}/{s.year}</TableCell>
                     <TableCell align="right">₹{s.netPay.toLocaleString("en-IN")}</TableCell>
+                    <TableCell><PaymentCell s={s} /></TableCell>
                     <TableCell>
                       {s.pdfUrl ? <MLink href={s.pdfUrl} target="_blank" rel="noopener">Download PDF</MLink> : "-"}
                     </TableCell>
                   </TableRow>
                 ))}
                 {slips.length === 0 && (
-                  <TableRow><TableCell colSpan={3} align="center">No salary slips generated yet</TableCell></TableRow>
+                  <TableRow><TableCell colSpan={4} align="center">No salary slips generated yet</TableCell></TableRow>
                 )}
               </TableBody>
             </Table>
@@ -129,6 +143,10 @@ function AdminSalarySlipsView() {
   const [outstanding, setOutstanding] = useState<number | null>(null);
   const [summary, setSummary] = useState<AttendanceSummary | null>(null);
   const [summaryLoading, setSummaryLoading] = useState(false);
+  const [paidFilter, setPaidFilter] = useState("");
+  const [payDialog, setPayDialog] = useState<SalarySlipRow | null>(null);
+  const [payRemarks, setPayRemarks] = useState("");
+  const [payBusy, setPayBusy] = useState(false);
 
   const loadData = async () => {
     setLoading(true);
@@ -206,6 +224,28 @@ function AdminSalarySlipsView() {
     }
   };
 
+  const markPaid = async () => {
+    if (!payDialog) return;
+    setPayBusy(true);
+    try {
+      await api.put(`/salary-slips/${payDialog._id}/pay`, { remarks: payRemarks || undefined });
+      showMessage("Salary slip marked as paid", "success");
+      setPayDialog(null);
+      setPayRemarks("");
+      await loadData();
+    } catch {
+      showMessage("Could not mark this slip as paid", "error");
+    } finally {
+      setPayBusy(false);
+    }
+  };
+
+  const filteredSlips = slips.filter((s) => {
+    if (paidFilter === "paid" && !s.paymentVoucher) return false;
+    if (paidFilter === "unpaid" && s.paymentVoucher) return false;
+    return true;
+  });
+
   return (
     <>
       <Typography variant="h5" fontWeight={700} mb={3}>Salary Slips</Typography>
@@ -267,6 +307,13 @@ function AdminSalarySlipsView() {
         )}
       </Paper>
 
+      <TextField select size="small" label="Payment" value={paidFilter}
+        onChange={(e) => setPaidFilter(e.target.value)} sx={{ minWidth: 160, mb: 2 }}>
+        <MenuItem value="">All</MenuItem>
+        <MenuItem value="paid">Paid</MenuItem>
+        <MenuItem value="unpaid">Unpaid</MenuItem>
+      </TextField>
+
       {loading && slips.length === 0 ? (
         <Paper><PageLoader label="Loading salary slips..." /></Paper>
       ) : (
@@ -277,22 +324,30 @@ function AdminSalarySlipsView() {
                 <TableCell>Employee</TableCell>
                 <TableCell>Month/Year</TableCell>
                 <TableCell align="right">Net Pay</TableCell>
+                <TableCell>Payment</TableCell>
                 <TableCell>Slip</TableCell>
+                <TableCell align="right">Action</TableCell>
               </TableRow>
             </TableHead>
             <TableBody>
-              {slips.map((s) => (
+              {filteredSlips.map((s) => (
                 <TableRow key={s._id} hover>
                   <TableCell>{s.employee?.name}</TableCell>
                   <TableCell>{s.month}/{s.year}</TableCell>
                   <TableCell align="right">₹{s.netPay.toLocaleString("en-IN")}</TableCell>
+                  <TableCell><PaymentCell s={s} /></TableCell>
                   <TableCell>
                     {s.pdfUrl ? <MLink href={s.pdfUrl} target="_blank" rel="noopener">Download PDF</MLink> : "-"}
                   </TableCell>
+                  <TableCell align="right">
+                    {!s.paymentVoucher && (
+                      <Button size="small" variant="outlined" onClick={() => setPayDialog(s)}>Mark Paid</Button>
+                    )}
+                  </TableCell>
                 </TableRow>
               ))}
-              {slips.length === 0 && (
-                <TableRow><TableCell colSpan={4} align="center">No salary slips generated yet</TableCell></TableRow>
+              {filteredSlips.length === 0 && (
+                <TableRow><TableCell colSpan={6} align="center">No salary slips match these filters</TableCell></TableRow>
               )}
             </TableBody>
           </Table>
@@ -304,6 +359,24 @@ function AdminSalarySlipsView() {
         it to Cloudinary (see backend <code>salarySlipController.generateSalarySlip</code>).
         Mark attendance for the employee first via the Attendance screen.
       </Typography>
+
+      <Dialog open={!!payDialog} onClose={() => setPayDialog(null)} fullWidth maxWidth="xs">
+        <DialogTitle>Mark Salary Slip as Paid</DialogTitle>
+        <DialogContent>
+          <Typography variant="body2" color="text.secondary" mb={2}>
+            {payDialog?.employee?.name} - {payDialog?.month}/{payDialog?.year} - ₹{payDialog?.netPay.toLocaleString("en-IN")}.
+            This will post a Cash payment voucher and cannot be undone from here.
+          </Typography>
+          <TextField fullWidth multiline minRows={2} label="Remarks (optional)" value={payRemarks}
+            onChange={(e) => setPayRemarks(e.target.value)} placeholder="e.g. Paid by bank transfer" />
+        </DialogContent>
+        <DialogActions>
+          <Button onClick={() => setPayDialog(null)} disabled={payBusy}>Cancel</Button>
+          <Button variant="contained" onClick={markPaid} disabled={payBusy}>
+            {payBusy ? "Marking Paid..." : "Mark Paid"}
+          </Button>
+        </DialogActions>
+      </Dialog>
     </>
   );
 }
