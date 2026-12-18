@@ -24,6 +24,8 @@ interface AdvanceTxn {
   _id: string; type: "advance" | "recovery"; amount: number; date: string; remarks?: string;
 }
 
+const todayStr = () => new Date().toISOString().slice(0, 10);
+
 const emptyForm = {
   name: "", designation: "", doj: new Date().toISOString().slice(0, 10), basicPay: "",
   overtimeRatePerHour: "0", department: "", phone: "", email: "",
@@ -51,7 +53,7 @@ export default function EmployeeMasterPage() {
   const [advanceHistory, setAdvanceHistory] = useState<AdvanceTxn[]>([]);
   const [advanceOutstanding, setAdvanceOutstanding] = useState(0);
   const [advanceLoading, setAdvanceLoading] = useState(false);
-  const [newAdvance, setNewAdvance] = useState({ amount: "", remarks: "" });
+  const [newAdvance, setNewAdvance] = useState({ amount: "", remarks: "", date: todayStr() });
   const [advanceSaving, setAdvanceSaving] = useState(false);
 
   const loadData = async () => {
@@ -158,7 +160,7 @@ export default function EmployeeMasterPage() {
 
   const openAdvances = (e: Employee) => {
     setAdvanceTarget(e);
-    setNewAdvance({ amount: "", remarks: "" });
+    setNewAdvance({ amount: "", remarks: "", date: todayStr() });
     loadAdvances(e._id);
   };
 
@@ -168,9 +170,10 @@ export default function EmployeeMasterPage() {
     try {
       await api.post("/employee-advances", {
         employee: advanceTarget._id, amount: Number(newAdvance.amount), remarks: newAdvance.remarks || undefined,
+        date: newAdvance.date || undefined,
       });
       showMessage(`Advance of ₹${Number(newAdvance.amount).toLocaleString("en-IN")} recorded for ${advanceTarget.name}`, "success");
-      setNewAdvance({ amount: "", remarks: "" });
+      setNewAdvance({ amount: "", remarks: "", date: todayStr() });
       await loadAdvances(advanceTarget._id);
     } finally {
       setAdvanceSaving(false);
@@ -331,7 +334,11 @@ export default function EmployeeMasterPage() {
               <Typography variant="subtitle2">Give New Advance</Typography>
               <Box display="flex" gap={1}>
                 <TextField size="small" type="number" label="Amount" value={newAdvance.amount}
-                  onChange={(e) => setNewAdvance({ ...newAdvance, amount: e.target.value })} sx={{ width: 160 }} />
+                  onChange={(e) => setNewAdvance({ ...newAdvance, amount: e.target.value })} sx={{ width: 140 }} />
+                <TextField size="small" type="date" label="Date" value={newAdvance.date}
+                  inputProps={{ max: todayStr() }}
+                  InputLabelProps={{ shrink: true }}
+                  onChange={(e) => setNewAdvance({ ...newAdvance, date: e.target.value })} sx={{ width: 160 }} />
                 <TextField size="small" label="Remarks (optional)" fullWidth value={newAdvance.remarks}
                   onChange={(e) => setNewAdvance({ ...newAdvance, remarks: e.target.value })} />
                 <Button variant="contained" disabled={advanceSaving || !newAdvance.amount} onClick={submitAdvance}>
