@@ -47,6 +47,7 @@ export const NAV_ITEMS: NavItem[] = [
   { label: "Vouchers", href: "/accounts", roles: ["super_admin", "admin", "accountant"], icon: "accountBalance", group: "Transactions" },
 
   { label: "Salesman App", href: "/salesman", roles: ["super_admin", "admin", "salesman"], icon: "storefront", group: "Field Sales" },
+  { label: "Salesman Dashboard", href: "/salesman-dashboard", roles: ["super_admin", "admin"], icon: "barChart", group: "Field Sales" },
   { label: "Sample Distribution", href: "/sample-distribution", roles: ["super_admin", "admin", "floor_manager", "dispatch_manager", "salesman"], icon: "cardGiftcard", group: "Field Sales" },
   { label: "Collection Approvals", href: "/collection-approvals", roles: ["super_admin", "admin", "accountant"], icon: "payments", group: "Field Sales" },
   { label: "Expense Approvals", href: "/expense-approvals", roles: ["super_admin", "admin"], icon: "factCheck", group: "Field Sales" },

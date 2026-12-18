@@ -21,6 +21,7 @@ import { useSnackbar } from "@/components/SnackbarProvider";
 // Admin/Super Admin too - both are intentionally built for them (logging a visit on a
 // salesman's behalf, and read-only dealer oversight) - see the comments at their usage below.
 const TAB_DEFS = [
+  { key: "dashboard", label: "Dashboard", roles: ["salesman"] },
   { key: "visit", label: "Visit Logging", roles: ["super_admin", "admin", "salesman"] },
   { key: "routePlan", label: "Route Plan", roles: ["super_admin", "admin", "salesman"] },
   { key: "dealers", label: "My Dealers", roles: ["salesman"] },
@@ -50,6 +51,7 @@ interface Visit {
 interface ExpenseClaim {
   _id: string; date: string; category: string; amount: number; status: string; remarks: string; receiptUrl?: string;
   party?: { name: string };
+  paymentVoucher?: string; paidAt?: string; paymentRemarks?: string;
 }
 interface RoutePlanParty { _id: string; name: string; address?: string; mobile?: string; }
 interface RoutePlanStop {
@@ -68,6 +70,10 @@ interface OpenInvoice { salesBill: string; billNumber: string; outstandingAmount
 interface MySale {
   _id: string; billNumber: string; billType: string; date: string;
   party: { name: string }; totalAmount: number; status: string;
+}
+interface MySalarySlip {
+  _id: string; month: number; year: number; netPay: number;
+  paymentVoucher?: string; paidAt?: string; pdfUrl?: string;
 }
 
 const PAYMENT_MODES = [
@@ -99,6 +105,7 @@ export default function SalesmanPage() {
   const [visits, setVisits] = useState<Visit[]>([]);
   const [claims, setClaims] = useState<ExpenseClaim[]>([]);
   const [collections, setCollections] = useState<Collection[]>([]);
+  const [mySalarySlips, setMySalarySlips] = useState<MySalarySlip[]>([]);
 
   const [visitForm, setVisitForm] = useState({ party: "", collectionAmount: "0", paymentMode: "cash", remarks: "" });
   const [openInvoices, setOpenInvoices] = useState<OpenInvoice[]>([]);
@@ -186,7 +193,7 @@ export default function SalesmanPage() {
     // (see the matching note in sales/page.tsx's loadData).
     setLoading(true);
     try {
-      const [partyRes, dealerRes, salesRes, visitRes, claimRes, collectionRes] = await Promise.allSettled([
+      const [partyRes, dealerRes, salesRes, visitRes, claimRes, collectionRes, salarySlipRes] = await Promise.allSettled([
         // Only real dealers - previously no entityType filter, so Cash/Bank/Sales Account etc.
         // showed up as if they were dealers a salesman could log a visit/collection against.
         api.get("/masters/ledgers", { params: { entityType: "dealer" } }),
@@ -195,6 +202,9 @@ export default function SalesmanPage() {
         api.get("/salesman/visits"),
         api.get("/salesman/expense-claims"),
         api.get("/salesman/collections"),
+        // Self-scoped (backend forces this to the caller's own employee id) - only meaningful
+        // for a salesman with a linked Employee profile, used by the Dashboard tab below.
+        user?.role === "salesman" ? api.get("/salary-slips") : Promise.resolve({ data: [] }),
       ]);
       if (partyRes.status === "fulfilled") setParties(partyRes.value.data);
       if (dealerRes.status === "fulfilled") setMyDealers(dealerRes.value.data);
@@ -202,6 +212,7 @@ export default function SalesmanPage() {
       if (visitRes.status === "fulfilled") setVisits(visitRes.value.data);
       if (claimRes.status === "fulfilled") setClaims(claimRes.value.data);
       if (collectionRes.status === "fulfilled") setCollections(collectionRes.value.data);
+      if (salarySlipRes.status === "fulfilled") setMySalarySlips(salarySlipRes.value.data);
     } finally {
       setLoading(false);
     }
@@ -349,6 +360,19 @@ export default function SalesmanPage() {
     p.name.toLowerCase().includes(lookupSearch.toLowerCase()) || p.dealerCode?.toLowerCase().includes(lookupSearch.toLowerCase())
   );
 
+  // ---------- Dashboard tab (salesman only) - consolidates data already loaded above into one
+  // landing view: latest salary slip + paid status, expense claim counts by stage, today's
+  // route plan progress. No new backend endpoint - every piece already exists for the other
+  // tabs on this page or the self-service Salary Slips page. ----------
+  const latestSalarySlip = mySalarySlips[0];
+  const pendingClaimsCount = claims.filter((c) => c.status === "pending" || c.status === "admin_approved").length;
+  const unpaidApprovedClaimsCount = claims.filter((c) => c.status === "approved" && !c.paymentVoucher).length;
+  const paidClaimsCount = claims.filter((c) => !!c.paymentVoucher).length;
+  const todayISO = new Date().toISOString().slice(0, 10);
+  const todaysRoutePlan = routePlans.find((rp) => new Date(rp.date).toISOString().slice(0, 10) === todayISO);
+  const todaysStopsTotal = todaysRoutePlan?.plannedParties.length || 0;
+  const todaysStopsVisited = todaysRoutePlan?.plannedParties.filter((s) => s.visited).length || 0;
+
   return (
     <>
       <Typography variant="h5" fontWeight={700} mb={2}>Salesman App</Typography>
@@ -356,6 +380,78 @@ export default function SalesmanPage() {
       <Tabs value={tab} onChange={(_, v) => setTab(v)} sx={{ mb: 3 }}>
         {visibleTabs.map((t) => <Tab key={t.key} label={t.label} />)}
       </Tabs>
+
+      {visibleTabs[tab]?.key === "dashboard" && (
+        <Grid container spacing={2}>
+          <Grid item xs={12} md={4}>
+            <Paper sx={{ p: 2.5, height: "100%" }}>
+              <Typography variant="subtitle1" fontWeight={700} mb={1.5}>My Salary</Typography>
+              {latestSalarySlip ? (
+                <>
+                  <Typography variant="body2" color="text.secondary">
+                    {latestSalarySlip.month}/{latestSalarySlip.year}
+                  </Typography>
+                  <Typography variant="h5" fontWeight={700} mb={1}>
+                    ₹{latestSalarySlip.netPay.toLocaleString("en-IN")}
+                  </Typography>
+                  {latestSalarySlip.paymentVoucher ? (
+                    <Chip size="small" color="success" label={`Paid${latestSalarySlip.paidAt ? " on " + new Date(latestSalarySlip.paidAt).toLocaleDateString("en-IN") : ""}`} />
+                  ) : (
+                    <Chip size="small" color="warning" label="Not paid yet" />
+                  )}
+                  {latestSalarySlip.pdfUrl && (
+                    <Box mt={1.5}>
+                      <MLink href={latestSalarySlip.pdfUrl} target="_blank" rel="noopener">Download Payslip</MLink>
+                    </Box>
+                  )}
+                </>
+              ) : (
+                <Typography variant="body2" color="text.secondary">No salary slip generated yet</Typography>
+              )}
+            </Paper>
+          </Grid>
+
+          <Grid item xs={12} md={4}>
+            <Paper sx={{ p: 2.5, height: "100%" }}>
+              <Typography variant="subtitle1" fontWeight={700} mb={1.5}>My Expense Claims</Typography>
+              <Box display="flex" flexDirection="column" gap={1}>
+                <Box display="flex" justifyContent="space-between" alignItems="center">
+                  <Typography variant="body2" color="text.secondary">Awaiting approval</Typography>
+                  <Chip size="small" color={pendingClaimsCount > 0 ? "warning" : "default"} label={pendingClaimsCount} />
+                </Box>
+                <Box display="flex" justifyContent="space-between" alignItems="center">
+                  <Typography variant="body2" color="text.secondary">Approved, not paid yet</Typography>
+                  <Chip size="small" color={unpaidApprovedClaimsCount > 0 ? "warning" : "default"} label={unpaidApprovedClaimsCount} />
+                </Box>
+                <Box display="flex" justifyContent="space-between" alignItems="center">
+                  <Typography variant="body2" color="text.secondary">Paid</Typography>
+                  <Chip size="small" color="success" label={paidClaimsCount} />
+                </Box>
+              </Box>
+            </Paper>
+          </Grid>
+
+          <Grid item xs={12} md={4}>
+            <Paper sx={{ p: 2.5, height: "100%" }}>
+              <Typography variant="subtitle1" fontWeight={700} mb={1.5}>Today&apos;s Route</Typography>
+              {todaysRoutePlan ? (
+                <>
+                  <Typography variant="h5" fontWeight={700} mb={1}>
+                    {todaysStopsVisited}/{todaysStopsTotal} stops done
+                  </Typography>
+                  <Typography variant="body2" color="text.secondary">
+                    {todaysStopsTotal - todaysStopsVisited > 0
+                      ? `${todaysStopsTotal - todaysStopsVisited} dealer(s) still pending today`
+                      : "All planned stops completed"}
+                  </Typography>
+                </>
+              ) : (
+                <Typography variant="body2" color="text.secondary">No route plan set for today</Typography>
+              )}
+            </Paper>
+          </Grid>
+        </Grid>
+      )}
 
       {visibleTabs[tab]?.key === "visit" && (
         <>
@@ -773,6 +869,7 @@ export default function SalesmanPage() {
                   <TableCell align="right">Amount</TableCell>
                   <TableCell>Receipt</TableCell>
                   <TableCell>Status</TableCell>
+                  <TableCell>Payment</TableCell>
                 </TableRow>
               </TableHead>
               <TableBody>
@@ -784,9 +881,20 @@ export default function SalesmanPage() {
                     <TableCell align="right">₹{c.amount}</TableCell>
                     <TableCell>{c.receiptUrl ? <MLink href={c.receiptUrl} target="_blank" rel="noopener">View</MLink> : "-"}</TableCell>
                     <TableCell><Chip size="small" color={claimStatusColor[c.status]} label={c.status.replace("_", " ")} /></TableCell>
+                    <TableCell>
+                      {c.status !== "approved" ? (
+                        <Typography variant="caption" color="text.secondary">-</Typography>
+                      ) : c.paymentVoucher ? (
+                        <Tooltip title={`Paid${c.paidAt ? " on " + new Date(c.paidAt).toLocaleDateString("en-IN") : ""}${c.paymentRemarks ? " - " + c.paymentRemarks : ""}`}>
+                          <Chip size="small" color="success" label="Paid" />
+                        </Tooltip>
+                      ) : (
+                        <Chip size="small" color="warning" label="Unpaid" />
+                      )}
+                    </TableCell>
                   </TableRow>
                 ))}
-                {claims.length === 0 && <TableRow><TableCell colSpan={6} align="center">No claims submitted yet</TableCell></TableRow>}
+                {claims.length === 0 && <TableRow><TableCell colSpan={7} align="center">No claims submitted yet</TableCell></TableRow>}
               </TableBody>
             </Table>
           </TableContainer>
